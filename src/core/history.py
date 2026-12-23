@@ -34,7 +34,15 @@ MAX_RESPONSE_BODY_BYTES = _env_int("PROXYHUNTER_MAX_RESPONSE_BODY_BYTES", DEFAUL
 
 def _content_type(headers) -> str:
     try:
-        return (headers.get("content-type", "") or "").split(";", 1)[0].strip().lower()
+        if not headers:
+            return ""
+        value = headers.get("content-type")
+        if value is None and hasattr(headers, "items"):
+            for k, v in headers.items():
+                if str(k).lower() == "content-type":
+                    value = v
+                    break
+        return (value or "").split(";", 1)[0].strip().lower()
     except Exception:
         return ""
 
@@ -247,7 +255,9 @@ class RequestHistory:
                 # Adiciona apenas vulnerabilidades que ainda não foram reportadas
                 existing_vulns_str = {str(v) for v in entry['vulnerabilities']}
                 for vuln in new_vulnerabilities:
-                    if str(vuln) not in existing_vulns_str:
+                    vuln_key = str(vuln)
+                    if vuln_key not in existing_vulns_str:
                         entry['vulnerabilities'].append(vuln)
+                        existing_vulns_str.add(vuln_key)
                 return True
             return False
