@@ -25,6 +25,10 @@ from src.core.active_scanner import ActiveScanner
 from src.core.oast_client import OASTClient
 from src.core.browser_manager import BrowserManager
 from src.core.logger_config import log
+from src.core.report_filters import (
+    collect_vulnerabilities_from_history,
+    filter_history_entries,
+)
 from src.core.tor_manager import TorManager
 from src.ui.widgets.proxy_control_widget import ProxyControlWidget
 from src.ui.tabs.rules_tab import RulesTab
@@ -703,72 +707,11 @@ class ProxyGUI(QMainWindow):
 
     def _filter_history(self, history, filters):
         """Filtra o histórico de requisições com base nos critérios fornecidos."""
-        from urllib.parse import urlparse
-        import fnmatch
-
-        domain_raw = filters.get('domain', '').strip()
-        # Suporta múltiplos domínios separados por vírgula (ex: quando o escopo
-        # tem mais de um host e o diálogo os preenche como "host1, host2")
-        domain_patterns = [p.strip() for p in domain_raw.split(',') if p.strip()] if domain_raw else []
-
-        status_patterns = filters.get('status_code', '').replace('x', '*').split(',')
-        methods = filters.get('methods', [])
-
-        filtered_entries = []
-        for entry in history:
-            # 1. Filtro de Método (se a lista estiver vazia, aceita qualquer método)
-            entry_method = entry.get('method', '')
-            if methods and entry_method not in methods:
-                continue
-
-            # 2. Filtro de Domínio (se não houver padrões, aceita qualquer domínio)
-            if domain_patterns:
-                hostname = urlparse(entry.get('url', '')).hostname or ''
-                if not any(fnmatch.fnmatch(hostname, pat) for pat in domain_patterns):
-                    continue
-
-            # 3. Filtro de Status Code
-            status_match = False
-            if not any(p.strip() for p in status_patterns):
-                status_match = True  # Filtro vazio → aceita tudo
-            else:
-                for pattern in status_patterns:
-                    if fnmatch.fnmatch(str(entry.get('status', '')), pattern.strip()):
-                        status_match = True
-                        break
-
-            if not status_match:
-                continue
-
-            filtered_entries.append(entry)
-
-        return filtered_entries
+        return filter_history_entries(history, filters)
 
     def _collect_vulnerabilities(self):
         """Coleta todas as vulnerabilidades do histórico de requisições."""
-        vulnerabilities_dict = {}
-        
-        for entry in self.history.get_history():
-            if entry.get('vulnerabilities'):
-                for vuln in entry['vulnerabilities']:
-                    vuln_type = vuln.get('type', 'Unknown')
-                    
-                    # Agrupa por tipo de vulnerabilidade
-                    if vuln_type not in vulnerabilities_dict:
-                        vulnerabilities_dict[vuln_type] = []
-                    
-                    # Adiciona detalhes da vulnerabilidade
-                    vuln_detail = {
-                        'url': vuln.get('url', entry.get('url', 'N/A')),
-                        'method': vuln.get('method', entry.get('method', 'N/A')),
-                        'severity': vuln.get('severity', 'Unknown'),
-                        'source': vuln.get('source', 'Unknown'),
-                        'evidence': vuln.get('evidence', 'N/A'),
-                        'description': vuln.get('description', 'N/A')
-                    }
-                    
-                    vulnerabilities_dict[vuln_type].append(vuln_detail)
-        
+        vulnerabilities_dict = collect_vulnerabilities_from_history(self.history.get_history())
         log.info(f"Vulnerabilidades agrupadas por tipo: {list(vulnerabilities_dict.keys())}")
         return vulnerabilities_dict
 
