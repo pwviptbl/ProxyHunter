@@ -9,7 +9,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QPushButton, QLabel, QLineEdit, QGroupBox, QMessageBox, QTabWidget,
                                QTableView, QAbstractItemView, QGridLayout, QHeaderView, QDialog,
-                               QScrollArea)
+                               QScrollArea, QFileDialog)
 
 from mitmproxy import options
 from mitmproxy.tools.dump import DumpMaster
@@ -46,6 +46,7 @@ from src.ui.tabs.spider_tab import SpiderTab
 from src.ui.tabs.websocket_tab import WebSocketTab
 from src.ui.tabs.technologies_tab import TechnologiesTab
 from src.ui.tabs.browser_automation_tab import BrowserAutomationTab
+from src.ui.tabs.sitemap_tab import SiteMapTab
 
 from src.ui.dialogs.ai_config_dialog import AIConfigDialog
 from src.ui.dialogs.generate_report_dialog import GenerateReportDialog
@@ -53,6 +54,7 @@ from src.ui.workers.report_worker import ReportWorker
 from src.core.ai_reporter import AIReportGenerator
 from src.core.local_reporter import LocalReportGenerator
 from src.core.database import DatabaseManager
+from src.core.project_store import ProjectStore
 
 class ProxyGUI(QMainWindow):
     """Interface gráfica em PySide6 para o proxy interceptador."""
@@ -80,6 +82,8 @@ class ProxyGUI(QMainWindow):
             enabled_modules=self.config.get_active_scan_modules()
         )
         # Estado da aplicação
+        self.project_store = None
+        self._sitemap_dirty = False
         self.proxy_thread = None
         self.proxy_running = False
         self.proxy_master = None
@@ -123,6 +127,11 @@ class ProxyGUI(QMainWindow):
         self.tech_update_timer.timeout.connect(self._update_technologies_tab)
         self.tech_update_timer.start(3000) # Atualiza a cada 3 segundos
 
+        # Timer com debounce para atualizar o Site Map sem travar a UI sob tráfego intenso
+        self.sitemap_refresh_timer = QTimer(self)
+        self.sitemap_refresh_timer.timeout.connect(self._flush_sitemap_refresh)
+        self.sitemap_refresh_timer.start(1500)
+
     def _update_technologies_tab(self):
         """Busca os dados de tecnologias e atualiza a aba correspondente."""
         if self.proxy_running and hasattr(self, 'technologies_tab'):
@@ -156,7 +165,22 @@ class ProxyGUI(QMainWindow):
     def _setup_menu(self):
         """Cria a barra de menus da aplicação."""
         self.menu_bar = self.menuBar()
-        
+
+        # Menu de Projeto (workspace SQLite)
+        project_menu = self.menu_bar.addMenu("Projeto")
+
+        new_project_action = project_menu.addAction("Novo Projeto (.pxh)...")
+        new_project_action.triggered.connect(self._new_project)
+
+        open_project_action = project_menu.addAction("Abrir Projeto (.pxh)...")
+        open_project_action.triggered.connect(self._open_project)
+
+        save_project_as_action = project_menu.addAction("Salvar Projeto Como (.pxh)...")
+        save_project_as_action.triggered.connect(self._save_project_as)
+
+        close_project_action = project_menu.addAction("Fechar Projeto")
+        close_project_action.triggered.connect(self._close_project)
+
         # Menu de Relatório
         report_menu = self.menu_bar.addMenu("Relatório")
 
@@ -222,6 +246,12 @@ class ProxyGUI(QMainWindow):
         self.history_tab.send_to_jwt_editor_requested.connect(self.send_to_jwt_editor)
         add_tab(self.history_tab, "Histórico")
 
+        # Cria e adiciona a aba de Site Map hierárquico
+        self.sitemap_tab = SiteMapTab(self.history, self.technology_manager, self.project_store)
+        self.sitemap_tab.send_to_repeater_requested.connect(self.send_to_repeater)
+        self.sitemap_tab.send_to_attacker_requested.connect(self.send_to_attacker)
+        add_tab(self.sitemap_tab, "Site Map")
+
         # Cria e adiciona a aba de repetição
         self.repeater_tab = RepeaterTab(self.cookie_manager)
         add_tab(self.repeater_tab, "Repetição")
@@ -275,6 +305,7 @@ class ProxyGUI(QMainWindow):
 
         # Conecta os sinais entre as abas após todas terem sido criadas
         self.history_tab.scan_requested.connect(self.scanner_tab.start_scan_from_request)
+        self.sitemap_tab.scan_requested.connect(self.scanner_tab.start_scan_from_request)
 
     def _show_tab(self, widget: QWidget):
         """Exibe a aba correta mesmo quando está envolvida por QScrollArea."""
@@ -436,7 +467,140 @@ class ProxyGUI(QMainWindow):
             self.campaign_tab.stop_scan()
         if hasattr(self, 'browser_manager'):
             self.browser_manager.close()
+        if self.project_store is not None:
+            try:
+                self.project_store.save_scope(self.config.get_scope())
+                self.project_store.close()
+            except Exception as e:
+                log.warning(f"Erro ao fechar projeto SQLite: {e}")
+            self.project_store = None
         event.accept()
+
+    def _flush_sitemap_refresh(self):
+        if self._sitemap_dirty and hasattr(self, 'sitemap_tab'):
+            self._sitemap_dirty = False
+            self.sitemap_tab.refresh_sitemap()
+
+    def _update_window_title(self):
+        if self.project_store is not None:
+            meta = self.project_store.get_metadata()
+            name = meta.get("name") or self.project_store.db_path
+            self.setWindowTitle(f"ProxyHunter - {name}")
+        else:
+            self.setWindowTitle("ProxyHunter")
+
+    def _new_project(self):
+        filepath, _ = QFileDialog.getSaveFileName(
+            self,
+            "Novo Projeto ProxyHunter",
+            "projeto.pxh",
+            "Projetos ProxyHunter (*.pxh);;Todos os arquivos (*)",
+        )
+        if not filepath:
+            return
+        if not filepath.endswith(".pxh"):
+            filepath += ".pxh"
+        self._close_project(silent=True)
+        store = ProjectStore(filepath)
+        self.project_store = store
+        self.history.clear_history()
+        self.technology_manager.clear()
+        self.history.attach_project_store(store, load_existing=True)
+        self.technology_manager.attach_project_store(store, load_existing=True)
+        store.save_scope(self.config.get_scope())
+        if hasattr(self, 'sitemap_tab'):
+            self.sitemap_tab.clear_memory_notes()
+            self.sitemap_tab.set_project_store(store)
+            self.sitemap_tab.refresh_sitemap()
+        self.history_tab.refresh_data()
+        self.scanner_tab.refresh_vulnerabilities()
+        if hasattr(self, 'technologies_tab'):
+            self.technologies_tab.update_technologies(self.technology_manager.get_all_data())
+        self._update_window_title()
+        QMessageBox.information(self, "Projeto", f"Novo projeto criado:\n{filepath}")
+
+    def _open_project(self):
+        filepath, _ = QFileDialog.getOpenFileName(
+            self,
+            "Abrir Projeto ProxyHunter",
+            "",
+            "Projetos ProxyHunter (*.pxh);;Todos os arquivos (*)",
+        )
+        if not filepath:
+            return
+        try:
+            store = ProjectStore(filepath)
+        except Exception as e:
+            QMessageBox.critical(self, "Projeto", f"Não foi possível abrir o projeto:\n{e}")
+            return
+
+        self._close_project(silent=True)
+        self.project_store = store
+        self.history.attach_project_store(store, load_existing=True)
+        self.technology_manager.attach_project_store(store, load_existing=True)
+        loaded_scope = store.load_scope()
+        if loaded_scope:
+            self.config.scope = list(loaded_scope)
+        if hasattr(self, 'sitemap_tab'):
+            self.sitemap_tab.set_project_store(store)
+            self.sitemap_tab.refresh_sitemap()
+        self.history_tab.refresh_data()
+        self.scanner_tab.refresh_vulnerabilities()
+        if hasattr(self, 'technologies_tab'):
+            self.technologies_tab.update_technologies(self.technology_manager.get_all_data())
+        self._update_window_title()
+        summary = store.get_summary()
+        QMessageBox.information(
+            self,
+            "Projeto",
+            f"Projeto aberto: {summary['name']}\n"
+            f"Requisições: {summary['history_count']} | Hosts: {summary['hosts_count']} | Achados: {summary['vulnerabilities_count']}",
+        )
+
+    def _save_project_as(self):
+        filepath, _ = QFileDialog.getSaveFileName(
+            self,
+            "Salvar Projeto ProxyHunter Como",
+            "projeto.pxh",
+            "Projetos ProxyHunter (*.pxh);;Todos os arquivos (*)",
+        )
+        if not filepath:
+            return
+        if not filepath.endswith(".pxh"):
+            filepath += ".pxh"
+        previous_store = self.project_store
+        store = ProjectStore(filepath)
+        self.project_store = store
+        self.history.attach_project_store(store, load_existing=False)
+        self.technology_manager.attach_project_store(store, load_existing=False)
+        store.save_scope(self.config.get_scope())
+        if hasattr(self, 'sitemap_tab'):
+            for (target_type, target_key), content in self.sitemap_tab.export_memory_notes().items():
+                store.set_note(target_type, target_key, content)
+            self.sitemap_tab.clear_memory_notes()
+            self.sitemap_tab.set_project_store(store)
+            self.sitemap_tab.refresh_sitemap()
+        if previous_store is not None:
+            previous_store.close()
+        self._update_window_title()
+        QMessageBox.information(self, "Projeto", f"Projeto salvo em:\n{filepath}")
+
+    def _close_project(self, silent: bool = False):
+        if self.project_store is None:
+            return
+        try:
+            self.project_store.save_scope(self.config.get_scope())
+        except Exception:
+            pass
+        self.history.attach_project_store(None)
+        self.technology_manager.attach_project_store(None)
+        if hasattr(self, 'sitemap_tab'):
+            self.sitemap_tab.set_project_store(None)
+        self.project_store.close()
+        self.project_store = None
+        self._update_window_title()
+        if not silent:
+            QMessageBox.information(self, "Projeto", "Projeto fechado.")
 
     # --- Processamento de Eventos da UI ---
     def _process_ui_queue(self):
@@ -473,6 +637,7 @@ class ProxyGUI(QMainWindow):
         if msg_type == "new_history_entry":
             # Adiciona ao histórico thread-safely na thread principal
             self.history_tab.add_history_entry(data)
+            self._sitemap_dirty = True
             if hasattr(self, 'campaign_tab'):
                 self.campaign_tab.add_captured_entry(data)
             # Atualiza a lista de vulnerabilidades se houver vulnerabilidades detectadas (passivas)

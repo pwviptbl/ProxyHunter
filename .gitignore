@@ -68,3 +68,6 @@ logs/
 
 # Data
 data/
+*.pxh
+*.pxh-wal
+*.pxh-shm

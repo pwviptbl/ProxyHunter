@@ -2,7 +2,9 @@ from datetime import datetime
 import copy
 import os
 import threading
+from typing import Optional
 from mitmproxy import http
+from .logger_config import log
 
 
 DEFAULT_MAX_REQUEST_BODY_BYTES = 256 * 1024
@@ -101,6 +103,41 @@ class RequestHistory:
         self.current_id = 0
         self._lock = threading.Lock()
         self.ui_queue = None
+        self.project_store = None
+
+    def attach_project_store(self, store, load_existing: bool = True):
+        """Anexa (ou desanexa com None) um ProjectStore SQLite para persistir o histórico."""
+        with self._lock:
+            self.project_store = store
+            if store is None:
+                return
+            if load_existing:
+                total = store.count_history()
+                offset = max(0, total - self.max_items)
+                self.history = store.list_history(limit=self.max_items, offset=offset)
+                self.current_id = max(self.current_id, store.get_max_history_id())
+            else:
+                if self.history:
+                    store.save_history_bulk(self.history)
+
+    def get_persisted_history(self, limit: Optional[int] = None, offset: int = 0):
+        """Retorna histórico completo do ProjectStore (sem teto de 1.000 itens), ou da memória."""
+        with self._lock:
+            store = self.project_store
+            if store is None:
+                if limit is None:
+                    return copy.deepcopy(self.history[offset:])
+                return copy.deepcopy(self.history[offset:offset + limit])
+        return store.list_history(limit=limit, offset=offset)
+
+    def get_total_count(self) -> int:
+        """Retorna o total de entradas persistidas (ou em memória se não houver projeto aberto)."""
+        with self._lock:
+            store = self.project_store
+            mem_len = len(self.history)
+        if store is not None:
+            return store.count_history()
+        return mem_len
 
     def set_ui_queue(self, queue):
         """Define a fila de UI para notificações."""
@@ -160,9 +197,17 @@ class RequestHistory:
 
             self.history.append(entry)
 
-            # Limita o tamanho do histórico
+            # Limita o tamanho do histórico em memória (o SQLite mantém tudo)
             if len(self.history) > self.max_items:
                 self.history.pop(0)
+
+            store = self.project_store
+
+        if store is not None:
+            try:
+                store.save_history_entry(entry)
+            except Exception as e:
+                log.warning(f"Falha ao persistir entrada no projeto: {e}")
 
     def add_raw_request(self, method: str, url: str, host: str, path: str, status: int,
                        request_headers: dict, request_body: str, response_headers: dict,
@@ -191,9 +236,17 @@ class RequestHistory:
 
             self.history.append(entry)
 
-            # Limita o tamanho do histórico
+            # Limita o tamanho do histórico em memória (o SQLite mantém tudo)
             if len(self.history) > self.max_items:
                 self.history.pop(0)
+
+            store = self.project_store
+
+        if store is not None:
+            try:
+                store.save_history_entry(entry)
+            except Exception as e:
+                log.warning(f"Falha ao persistir entrada bruta no projeto: {e}")
 
     def get_history(self):
         """Retorna todo o histórico"""
@@ -212,6 +265,12 @@ class RequestHistory:
         with self._lock:
             self.history = []
             self.current_id = 0
+            store = self.project_store
+        if store is not None:
+            try:
+                store.clear_history()
+            except Exception as e:
+                log.warning(f"Falha ao limpar histórico no projeto: {e}")
 
     def get_new_entries(self, last_id=0):
         """Retorna apenas as entradas mais novas que o último ID conhecido."""
@@ -241,6 +300,8 @@ class RequestHistory:
 
     def add_vulnerabilities_to_entry(self, entry_id: int, new_vulnerabilities: list):
         """Adiciona uma lista de vulnerabilidades a uma entrada existente no histórico."""
+        updated_vulns = None
+        store = None
         with self._lock:
             entry = None
             for existing in reversed(self.history):
@@ -254,10 +315,22 @@ class RequestHistory:
 
                 # Adiciona apenas vulnerabilidades que ainda não foram reportadas
                 existing_vulns_str = {str(v) for v in entry['vulnerabilities']}
+                changed = False
                 for vuln in new_vulnerabilities:
                     vuln_key = str(vuln)
                     if vuln_key not in existing_vulns_str:
                         entry['vulnerabilities'].append(vuln)
                         existing_vulns_str.add(vuln_key)
-                return True
-            return False
+                        changed = True
+                if changed:
+                    updated_vulns = copy.deepcopy(entry['vulnerabilities'])
+                    store = self.project_store
+                result = True
+            else:
+                result = False
+        if store is not None and updated_vulns is not None:
+            try:
+                store.update_entry_vulnerabilities(entry_id, updated_vulns)
+            except Exception as e:
+                log.warning(f"Falha ao atualizar vulnerabilidades no projeto: {e}")
+        return result

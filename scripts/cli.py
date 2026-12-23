@@ -1240,5 +1240,138 @@ def healthcheck(as_json):
         sys.exit(1)
 
 
+@cli.group('project')
+def project_group():
+    """Gerencia workspaces persistentes (.pxh) e Site Map."""
+    pass
+
+
+@project_group.command('init')
+@click.argument('project_path')
+@click.option('--name', required=True, help="Nome do projeto.")
+@click.option('--scope', multiple=True, help="Domínio/padrão de escopo (pode repetir).")
+def project_init(project_path, name, scope):
+    """Cria e inicializa um arquivo de projeto SQLite (.pxh)."""
+    from src.core.project_store import ProjectStore
+
+    with ProjectStore(project_path, name=name) as store:
+        if scope:
+            store.save_scope(scope)
+        summary = store.get_summary()
+    click.echo(click.style(f"✓ Projeto '{summary['name']}' criado em {summary['db_path']}", fg="green"))
+
+
+@project_group.command('info')
+@click.argument('project_path')
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o resumo em JSON.")
+def project_info(project_path, as_json):
+    """Exibe metadados e contadores de um projeto (.pxh)."""
+    from src.core.project_store import ProjectStore
+
+    if not os.path.exists(project_path):
+        click.echo(click.style(f"✗ Projeto não encontrado: {project_path}", fg="red"), err=True)
+        sys.exit(1)
+
+    with ProjectStore(project_path) as store:
+        summary = store.get_summary()
+
+    if as_json:
+        click.echo(json.dumps(summary, indent=2, ensure_ascii=False))
+        return
+
+    click.echo(f"Projeto: {summary['name']}")
+    click.echo(f"Arquivo: {summary['db_path']}")
+    click.echo(f"Schema: v{summary['schema_version']}")
+    click.echo(f"Criado em: {summary['created_at']}")
+    click.echo(f"Atualizado em: {summary['updated_at']}")
+    click.echo(f"Requisições: {summary['history_count']}")
+    click.echo(f"Hosts únicos: {summary['hosts_count']}")
+    click.echo(f"Vulnerabilidades: {summary['vulnerabilities_count']}")
+    click.echo(f"Tecnologias: {summary['technologies_count']}")
+    click.echo(f"Anotações: {summary['notes_count']}")
+    click.echo(f"Escopo: {', '.join(summary['scope']) if summary['scope'] else '(vazio)'}")
+
+
+@project_group.command('import-history')
+@click.argument('project_path')
+@click.option('--file', 'input_file', required=True, type=click.Path(exists=True), help="Arquivo JSON de histórico ou campanha.")
+def project_import_history(project_path, input_file):
+    """Importa requisições de um JSON (histórico ou campanha) para o projeto."""
+    from src.core.project_store import ProjectStore
+
+    with open(input_file, 'r', encoding='utf-8') as f:
+        payload = json.load(f)
+
+    if isinstance(payload, list):
+        entries = payload
+    elif isinstance(payload, dict) and isinstance(payload.get("routes"), list):
+        entries = payload["routes"]
+    elif isinstance(payload, dict) and isinstance(payload.get("history"), list):
+        entries = payload["history"]
+    else:
+        click.echo(click.style("✗ Formato JSON inválido (esperada lista, 'routes' ou 'history').", fg="red"), err=True)
+        sys.exit(1)
+
+    with ProjectStore(project_path) as store:
+        imported = store.save_history_bulk(entries)
+    click.echo(click.style(f"✓ {imported} requisição(ões) importada(s) em {project_path}.", fg="green"))
+
+
+@project_group.command('sitemap')
+@click.argument('project_path')
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o Site Map em JSON.")
+def project_sitemap(project_path, as_json):
+    """Exibe a árvore hierárquica de Site Map de um projeto (.pxh)."""
+    from src.core.project_store import ProjectStore
+    from src.core.sitemap import build_sitemap, format_sitemap_tree, sitemap_to_dict
+
+    if not os.path.exists(project_path):
+        click.echo(click.style(f"✗ Projeto não encontrado: {project_path}", fg="red"), err=True)
+        sys.exit(1)
+
+    with ProjectStore(project_path) as store:
+        entries = store.list_history()
+        technologies = store.load_technologies()
+
+    sitemap = build_sitemap(entries, technologies=technologies)
+    if as_json:
+        click.echo(json.dumps(sitemap_to_dict(sitemap), indent=2, ensure_ascii=False))
+    else:
+        click.echo(format_sitemap_tree(sitemap))
+
+
+@project_group.command('note')
+@click.argument('project_path')
+@click.option('--target-type', type=click.Choice(['project', 'host', 'endpoint', 'request']), default='project')
+@click.option('--target-key', default='default', help="Chave do alvo (ex.: host ou URL/path).")
+@click.option('--text', default=None, help="Texto da anotação a gravar.")
+@click.option('--list', 'list_all', is_flag=True, help="Lista todas as anotações do projeto.")
+def project_note(project_path, target_type, target_key, text, list_all):
+    """Adiciona, atualiza ou lista anotações de um projeto (.pxh)."""
+    from src.core.project_store import ProjectStore
+
+    if not os.path.exists(project_path):
+        click.echo(click.style(f"✗ Projeto não encontrado: {project_path}", fg="red"), err=True)
+        sys.exit(1)
+
+    with ProjectStore(project_path) as store:
+        if list_all:
+            notes = store.list_notes()
+            if not notes:
+                click.echo("Nenhuma anotação registrada.")
+                return
+            for note in notes:
+                click.echo(f"[{note['target_type']}:{note['target_key']}] ({note['updated_at']}) {note['content']}")
+            return
+
+        if text is None:
+            current = store.get_note(target_type, target_key)
+            click.echo(current)
+            return
+
+        store.set_note(target_type, target_key, text)
+        click.echo(click.style(f"✓ Anotação salva para {target_type}:{target_key}.", fg="green"))
+
+
 if __name__ == "__main__":
     cli()
