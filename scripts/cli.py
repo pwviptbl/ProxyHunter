@@ -1827,5 +1827,94 @@ def plugins_list(plugins_dir, as_json):
             click.echo(f"  - {fname}: {err}")
 
 
+@cli.command('dast')
+@click.argument('target_url')
+@click.option('--depth', default=2, show_default=True, type=int, help="Profundidade máxima do crawl.")
+@click.option('--max-pages', default=50, show_default=True, type=int, help="Máximo de páginas GET a visitar.")
+@click.option('--max-forms', default=50, show_default=True, type=int, help="Máximo de formulários a submeter.")
+@click.option('--timeout', default=10.0, show_default=True, type=float, help="Timeout por requisição (s).")
+@click.option('--no-active', is_flag=True, default=False, help="Executa apenas descoberta + scan passivo (baseline).")
+@click.option('--no-passive', is_flag=True, default=False, help="Pula o scan passivo.")
+@click.option('--no-submit-forms', is_flag=True, default=False, help="Não submete formulários durante o crawl.")
+@click.option('--api-spec', default=None, type=click.Path(exists=True), help="Importa OpenAPI/Swagger/Postman antes de escanear.")
+@click.option('--project', 'project_path', default=None, help="Salva histórico, escopo e achados em projeto SQLite (.pxh).")
+@click.option('--report-md', default=None, help="Salva relatório Markdown.")
+@click.option('--sarif', 'sarif_out', default=None, help="Exporta achados em SARIF 2.1.0.")
+@click.option('--plugins-dir', default=None, help="Pasta opcional de plugins passivos externos.")
+@click.option('--header', multiple=True, help="Header extra no formato 'Chave: Valor' (pode repetir).")
+@click.option(
+    '--fail-on',
+    type=click.Choice(["Critical", "High", "Medium", "Low", "Info", "None"], case_sensitive=False),
+    default="None",
+    show_default=True,
+    help="Retorna exit code 1 se houver achados com severidade >= ao limite.",
+)
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json (Rate-Limit / Session Handler).")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o resultado em JSON.")
+def dast_command(
+    target_url,
+    depth,
+    max_pages,
+    max_forms,
+    timeout,
+    no_active,
+    no_passive,
+    no_submit_forms,
+    api_spec,
+    project_path,
+    report_md,
+    sarif_out,
+    plugins_dir,
+    header,
+    fail_on,
+    config_file,
+    as_json,
+):
+    """Executa pipeline DAST completo (discovery → passivo → ativo → .pxh / MD / SARIF)."""
+    from src.core.dast_runner import DastRunner, format_dast_markdown_report
+    from src.core.rate_limiter import HostRateLimiter
+    from src.core.session_handler import SessionHandler
+
+    headers = {}
+    for raw_h in header:
+        if ":" in raw_h:
+            hk, hv = raw_h.split(":", 1)
+            headers[hk.strip()] = hv.strip()
+
+    rate_limiter = None
+    session_handler = None
+    if config_file:
+        cfg = InterceptConfig(config_file)
+        rate_limiter = HostRateLimiter.from_dict(cfg.get_rate_limit_config())
+        session_handler = SessionHandler.from_dict(cfg.get_session_handler_config())
+
+    runner = DastRunner(
+        target_url=target_url,
+        max_depth=depth,
+        max_pages=max_pages,
+        max_forms=max_forms,
+        timeout=timeout,
+        run_passive=not no_passive,
+        run_active=not no_active,
+        submit_forms=not no_submit_forms,
+        api_spec_path=api_spec,
+        project_path=project_path,
+        plugins_dir=plugins_dir,
+        rate_limiter=rate_limiter,
+        session_handler=session_handler,
+        headers=headers,
+    )
+    result = runner.run(fail_on=fail_on, report_md=report_md, sarif_out=sarif_out)
+
+    if as_json:
+        output = {k: v for k, v in result.items() if k != "sitemap_tree"}
+        click.echo(json.dumps(output, indent=2, ensure_ascii=False))
+    else:
+        click.echo(format_dast_markdown_report(result))
+
+    if result.get("failed_gate"):
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     cli()

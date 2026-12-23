@@ -45,9 +45,8 @@ def setup_logger():
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
 
-    # Handler para mostrar logs no console (opcional, mas bom para debug)
-    # Mostra apenas INFO e níveis superiores no console, para não poluir
-    console_handler = logging.StreamHandler(sys.stdout)
+    # Handler para mostrar logs no console em stderr (mantém stdout limpo para saída --json)
+    console_handler = logging.StreamHandler(sys.stderr)
     console_handler.setFormatter(formatter)
     console_handler.setLevel(logging.INFO)
     logger.addHandler(console_handler)
