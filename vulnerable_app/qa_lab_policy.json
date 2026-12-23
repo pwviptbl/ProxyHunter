@@ -1,0 +1,33 @@
+{
+  "similarity_threshold": 0.85,
+  "baseline_profile": {
+    "name": "admin",
+    "headers": {
+      "Authorization": "Bearer lab-admin-token"
+    }
+  },
+  "restricted_profiles": [
+    {
+      "name": "user",
+      "headers": {
+        "Authorization": "Bearer lab-user-token"
+      }
+    },
+    {
+      "name": "anonymous",
+      "strip_auth": true
+    }
+  ],
+  "routes": [
+    {
+      "id": 1,
+      "method": "GET",
+      "url": "http://127.0.0.1:5050/api/admin/audit"
+    },
+    {
+      "id": 2,
+      "method": "GET",
+      "url": "http://127.0.0.1:5050/api/internal/metrics"
+    }
+  ]
+}
