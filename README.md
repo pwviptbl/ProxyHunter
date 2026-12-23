@@ -57,14 +57,33 @@ Aplicação com interface gráfica (PySide6) organizada em abas, e uma CLI para 
 - Aba de automação para preencher um input em lote com valores de um arquivo e clicar em um botão real no browser.
 - Os seletores aceitam CSS completo, incluindo `#id`, `.class` e expressões como `input[name='nome']` ou `.btn-cadastrar`.
 
+### Projetos (.pxh), Site Map e Relatórios
+
+- Workspaces persistentes em SQLite (`.pxh`, modo WAL) sem limite de 1.000 itens, com escopo, tecnologias e anotações.
+- Site Map hierárquico em árvore (aba `Site Map` na GUI e `project sitemap` na CLI).
+- Exportação de achados em **SARIF 2.1.0** (`project export-sarif`, `dast --sarif` e menu `Projeto → Exportar SARIF 2.1.0...`).
+- Plugins passivos externos (`plugins/` + `plugins list`).
+
+### DAST Unificado (GUI e CLI)
+
+- Pipeline completo em um comando (`dast`): discovery (HTTP BFS ou Playwright/Chromium com `--browser` para SPAs) → scan passivo (+ plugins) → filtro de superfície testável → scan ativo (com rate-limit e sessão) → `.pxh`, relatório Markdown, SARIF 2.1.0 e gate de CI (`--fail-on`).
+- Aba `DAST` na GUI PySide6 para disparar scans rápidos, acompanhar progresso em tempo real e exportar Markdown/SARIF.
+
+### Sessão, Rate-Limit, RBAC, APIs e Entropia
+
+- **Session Handler & Rate-Limit**: macros de reautenticação (cookies/JWT/CSRF), controle de RPS e concorrência máxima por host (aba `Sessão & Rate-Limit`, comandos `session` e `ratelimit`).
+- **Política RBAC**: verificação declarativa de controle de acesso entre perfil autorizado e perfis restritos/anônimo com integração ao Comparador (aba `Política RBAC` e comando `policy check`).
+- **Importador de APIs e GraphQL**: suporte a OpenAPI 3, Swagger 2 e Postman v2.1 (`api import` e menu `Projeto → Importar API...`), além de introspecção GraphQL (`api graphql-introspect` e menu `Projeto → Introspecção GraphQL...`).
+- **Entropia de Tokens (Sequencer)**: cálculo de entropia de Shannon e detecção de tokens sequenciais/fracos (aba `Entropia` e comando `tokens analyze`).
+
 ### WebSocket
 
-- Monitoramento e histórico de conexões e mensagens (texto e binário).
-- Reenvio/edição ativa de mensagens WebSocket não implementados no momento (planejado).
+- Monitoramento e histórico de conexões e mensagens (texto e binário) com busca, filtros por direção/tipo e exportação JSON por conexão.
+- Reenvio/edição ativa de mensagens WebSocket ainda não implementado (planejado).
 
 ### CLI e automação com IA
 
-- CLI para executar headless, crawl (HTTP ou Playwright), exportar histórico/spider, rodar scans e gerar relatório em Markdown.
+- CLI para executar headless, crawl (HTTP ou Playwright), exportar histórico/spider, rodar scans, pipeline `dast` e gerar relatório em Markdown/SARIF.
 - Agente autônomo (Playwright + LLM: Gemini/OpenAI/Ollama) para navegação e preenchimento de formulários.
 - Campanhas de rotas capturadas: navegação manual pelo proxy, filtro de ruído estático, deduplicação e scan em lote das requests testáveis.
 
@@ -94,40 +113,69 @@ Por padrão, a campanha mantém `GET` com parâmetro e `POST`/`PUT`/`PATCH`/`DEL
 com query ou corpo testável, ignorando recursos estáticos como JS, CSS, imagens,
 fontes e PDFs. Veja `docs/CAMPANHAS.md`.
 
+### Laboratório QA Local (Testes E2E Defensivos)
+
+O repositório inclui um laboratório Flask isolado em `127.0.0.1:5050` (`vulnerable_app/qa_lab_server.py`) com SQLite e arquivos temporários — pronto para validar todos os módulos do ProxyHunter sem alterar `vulnerable_app/vulnerable_server.py` nem `vulnerable_app/database.db`:
+
+```bash
+# 1) Subir o laboratório (somente loopback)
+./.venv/bin/python vulnerable_app/qa_lab_server.py
+
+# 2) Pipeline DAST completo (HTTP BFS ou --browser para SPAs) + relatórios + gate de CI
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py dast http://127.0.0.1:5050 \
+  --max-pages 20 --max-forms 10 \
+  --project logs/qa_lab.pxh --report-md logs/qa_lab.md --sarif logs/qa_lab.sarif \
+  --fail-on High
+
+# Modo browser (Playwright/Chromium — requer navegador instalado via `playwright install chromium`)
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py dast http://127.0.0.1:5050 \
+  --browser --max-pages 20 --project logs/qa_lab_spa.pxh --report-md logs/qa_lab_spa.md
+
+# 3) Importar OpenAPI 3.0.3 e fazer introspecção GraphQL no projeto
+curl -s http://127.0.0.1:5050/openapi.json -o logs/qa_openapi.json
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py api import logs/qa_openapi.json --project logs/qa_lab.pxh
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py api graphql-introspect http://127.0.0.1:5050/graphql --project logs/qa_lab.pxh
+
+# 4) Verificação RBAC (PASS em /api/admin/audit, FAIL em /api/internal/metrics)
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py policy check --policy-file vulnerable_app/qa_lab_policy.json
+
+# 5) Análise de entropia, plugins, Site Map e resumo do projeto
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py tokens analyze --token 100001 --token 100002 --token 100003 --token 100004
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py plugins list
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py project sitemap logs/qa_lab.pxh
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py project info logs/qa_lab.pxh
+```
+
 ## Roadmap (Ideias de Próximas Funcionalidades)
 
-- Sequencer: análise de entropia em tokens/sessões (planejado).
-- Session handler: macros de autenticação e auto-reautenticação (renovar tokens expirados) (planejado).
 - CORS checker: teste de misconfigurações CORS (planejado).
-- GraphQL scanner: introspecção e fuzzing GraphQL (planejado).
-- Importador de APIs: OpenAPI/Swagger/Postman/GraphQL para gerar endpoints e payloads (planejado).
-- Teste de autorização: IDOR/BOLA com comparação de respostas entre perfis (planejado).
 - Param miner: hidden params, content discovery, dirs, vhosts e arquivos de backup (planejado).
 - OAST: melhorar UX/config e cobertura (SSRF/RCE/blind) (planejado).
 - Subdomain enumerator: descoberta de subdomínios (planejado).
 - WAF detector: identificação e tentativas de bypass de WAFs (planejado).
-- Notes/Report: anotações durante o pentest e exportação de relatório (ideia).
 - Scope: UI, padrões avançados e exclusões para filtrar tráfego (planejado).
+- WebSocket: replay/reenvio e edição ativa de mensagens (planejado).
 
 ## Backlog Priorizado (Melhorias Reais)
 
-### P0 (alto impacto, baixa ambiguidade)
+### Concluído recentemente
 
-- WebSocket: reenvio de mensagens (cliente/servidor), replay e exportação do histórico por conexão; filtros e busca por payload/tipo (texto/binário).
+- Projetos SQLite (`.pxh`), Site Map hierárquico e exportação SARIF 2.1.0.
+- Session Handler (macros de reautenticação) e Rate-Limit por host.
+- Verificador declarativo de políticas RBAC (`policy check` + aba `Política RBAC`).
+- Importador OpenAPI 3 / Swagger 2 / Postman v2.1 e introspecção GraphQL.
+- Análise de entropia de tokens (Sequencer) e carregador de plugins passivos.
+- Filtros, busca e exportação JSON no histórico WebSocket.
+- Remoção de defaults sensíveis de OAST (configuração explícita obrigatória).
+- Pipeline DAST unificado (`dast`, incluindo `--browser` / `--headful`) e aba `DAST` na GUI.
+- Laboratório QA isolado (`vulnerable_app/qa_lab_server.py` + `tests/test_qa_lab_full.py`).
+
+### Próximos passos
+
+- WebSocket: reenvio/replay ativo de mensagens (cliente/servidor).
 - Interceptação: suporte a `multipart/form-data`; regras de JSON mais robustas (paths em JSON, arrays e múltiplos matches).
-- Segurança de configuração: remover defaults sensíveis de OAST (host/api key) e exigir configuração explícita; documentar modo seguro vs modo laboratório.
-
-### P1 (médio prazo)
-
-- Importador de APIs: importar OpenAPI/Swagger e gerar coleção para Repetição/Sender/Scanner ativo.
-- Session handler: macros para renovar token, reautenticar e aplicar automaticamente em Repetição/Scanner/Attacker.
-- Teste de autorização "comparativo": rodar a mesma requisição com perfis diferentes e comparar respostas (integrado ao Comparador).
-
-### P2 (longo prazo)
-
-- Sequencer: entropia/aleatoriedade de tokens e IDs.
-- GraphQL scanner: introspecção e fuzzing de queries/mutations.
-- CORS checker: verificação automatizada de misconfigs e exploração básica.
+- CORS checker: verificação automatizada de misconfigs.
+- GraphQL: fuzzing automatizado de queries/mutations descobertas na introspecção.
 
 
 ## Tor (Proxy SOCKS5)

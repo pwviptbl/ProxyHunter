@@ -1836,6 +1836,8 @@ def plugins_list(plugins_dir, as_json):
 @click.option('--no-active', is_flag=True, default=False, help="Executa apenas descoberta + scan passivo (baseline).")
 @click.option('--no-passive', is_flag=True, default=False, help="Pula o scan passivo.")
 @click.option('--no-submit-forms', is_flag=True, default=False, help="Não submete formulários durante o crawl.")
+@click.option('--browser', is_flag=True, default=False, help="Usa Playwright/Chromium para renderizar SPAs e capturar XHR/fetch.")
+@click.option('--headful', is_flag=True, default=False, help="Abre navegador visível quando --browser estiver ativo.")
 @click.option('--api-spec', default=None, type=click.Path(exists=True), help="Importa OpenAPI/Swagger/Postman antes de escanear.")
 @click.option('--project', 'project_path', default=None, help="Salva histórico, escopo e achados em projeto SQLite (.pxh).")
 @click.option('--report-md', default=None, help="Salva relatório Markdown.")
@@ -1860,6 +1862,8 @@ def dast_command(
     no_active,
     no_passive,
     no_submit_forms,
+    browser,
+    headful,
     api_spec,
     project_path,
     report_md,
@@ -1903,8 +1907,14 @@ def dast_command(
         rate_limiter=rate_limiter,
         session_handler=session_handler,
         headers=headers,
+        use_browser=browser,
+        headless=not headful,
     )
-    result = runner.run(fail_on=fail_on, report_md=report_md, sarif_out=sarif_out)
+    try:
+        result = runner.run(fail_on=fail_on, report_md=report_md, sarif_out=sarif_out)
+    except RuntimeError as exc:
+        click.echo(click.style(f"✗ {exc}", fg="red"), err=True)
+        sys.exit(1)
 
     if as_json:
         output = {k: v for k, v in result.items() if k != "sitemap_tree"}

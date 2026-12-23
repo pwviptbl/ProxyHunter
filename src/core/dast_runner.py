@@ -12,10 +12,11 @@ Em uma única execução:
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from collections import Counter, deque
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse
 
 import requests
@@ -98,6 +99,10 @@ class DastRunner:
         session_handler: Optional[SessionHandler] = None,
         enabled_modules: Optional[Dict[str, bool]] = None,
         headers: Optional[Dict[str, str]] = None,
+        use_browser: bool = False,
+        headless: bool = True,
+        history: Optional[RequestHistory] = None,
+        progress_callback: Optional[Callable[[str], None]] = None,
     ):
         self.target_url = _normalize_url(target_url)
         parsed = urlparse(self.target_url)
@@ -118,6 +123,18 @@ class DastRunner:
         self.session_handler = session_handler
         self.enabled_modules = enabled_modules
         self.base_headers = dict(headers or {})
+        self.use_browser = bool(use_browser)
+        self.headless = bool(headless)
+        self._external_history = history
+        self.progress_callback = progress_callback
+
+    def _emit_progress(self, message: str) -> None:
+        if not self.progress_callback:
+            return
+        try:
+            self.progress_callback(str(message))
+        except Exception:
+            pass
 
     def _http_request(
         self,
@@ -271,6 +288,219 @@ class DastRunner:
 
         return {"pages_visited": pages_visited, "forms_submitted": forms_submitted}
 
+    def _discover_browser(self, history: RequestHistory) -> Dict[str, int]:
+        return asyncio.run(self._discover_browser_async(history))
+
+    async def _discover_browser_async(self, history: RequestHistory) -> Dict[str, int]:
+        try:
+            from playwright.async_api import async_playwright
+        except Exception as exc:
+            raise RuntimeError(f"Playwright/Chromium indisponível: {exc}") from exc
+
+        visited: Set[str] = set()
+        submitted_forms: Set[Tuple[str, str, Tuple[str, ...]]] = set()
+        seen_responses: Set[Tuple[str, str, str]] = set()
+        pending_tasks: List[asyncio.Task] = []
+        queue: deque[Tuple[str, int]] = deque([(self.target_url, 0)])
+        pages_visited = 0
+        forms_submitted = 0
+
+        async def _capture_response(response) -> None:
+            try:
+                req = response.request
+                url = _normalize_url(getattr(response, "url", "") or getattr(req, "url", ""))
+                if not url or not _same_scope(url, self.target_netloc):
+                    return
+                if is_static_resource({"url": url}):
+                    return
+
+                method = str(getattr(req, "method", "GET") or "GET").upper()
+                req_body = str(getattr(req, "post_data", "") or "")
+                dedup_key = (method, url, req_body)
+                if dedup_key in seen_responses:
+                    return
+                seen_responses.add(dedup_key)
+
+                req_headers = dict(getattr(req, "headers", None) or {})
+                resp_headers = dict(getattr(response, "headers", None) or {})
+                status = int(getattr(response, "status", 0) or 0)
+                body_text = ""
+                try:
+                    raw_text = await response.text()
+                    body_text = str(raw_text or "")
+                except Exception:
+                    body_text = ""
+
+                parsed = urlparse(url)
+                path = parsed.path or "/"
+                if parsed.query:
+                    path = f"{path}?{parsed.query}"
+
+                history.add_raw_request(
+                    method=method,
+                    url=url,
+                    host=parsed.netloc or self.target_netloc,
+                    path=path,
+                    status=status,
+                    request_headers=req_headers,
+                    request_body=req_body,
+                    response_headers=resp_headers,
+                    response_body=body_text,
+                )
+            except Exception:
+                return
+
+        def _on_response(response) -> None:
+            task = asyncio.create_task(_capture_response(response))
+            pending_tasks.append(task)
+
+        try:
+            async with async_playwright() as p:
+                try:
+                    browser = await p.chromium.launch(
+                        headless=self.headless,
+                        args=["--ignore-certificate-errors"],
+                    )
+                except Exception as exc:
+                    raise RuntimeError(f"Playwright/Chromium indisponível: {exc}") from exc
+
+                context = await browser.new_context(
+                    ignore_https_errors=True,
+                    extra_http_headers=self.base_headers or None,
+                )
+                page = await context.new_page()
+                page.on("response", _on_response)
+
+                with requests.Session() as form_session:
+                    form_session.verify = False
+                    while queue and pages_visited < self.max_pages:
+                        current_url, depth = queue.popleft()
+                        current_url = _normalize_url(current_url)
+                        if current_url in visited or not _same_scope(current_url, self.target_netloc):
+                            continue
+                        if is_static_resource({"url": current_url}):
+                            continue
+
+                        visited.add(current_url)
+                        self._emit_progress(f"[Browser] Visitando {current_url}")
+                        try:
+                            await page.goto(
+                                current_url,
+                                wait_until="networkidle",
+                                timeout=int(self.timeout * 1000),
+                            )
+                        except Exception:
+                            try:
+                                await page.goto(
+                                    current_url,
+                                    wait_until="load",
+                                    timeout=int(self.timeout * 1000),
+                                )
+                            except Exception:
+                                continue
+
+                        pages_visited += 1
+                        try:
+                            html_body = await page.content()
+                        except Exception:
+                            html_body = ""
+
+                        if depth < self.max_depth:
+                            discovered_links: List[str] = []
+                            link_parser = LinkParser()
+                            try:
+                                link_parser.feed(html_body)
+                                discovered_links.extend(link_parser.links)
+                            except Exception:
+                                pass
+                            try:
+                                dom_links = await page.evaluate(
+                                    "() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)"
+                                )
+                                if isinstance(dom_links, list):
+                                    discovered_links.extend(str(l) for l in dom_links if l)
+                            except Exception:
+                                pass
+
+                            for raw_link in discovered_links:
+                                if not raw_link or raw_link.startswith(("javascript:", "mailto:", "tel:", "#")):
+                                    continue
+                                next_url = _normalize_url(urljoin(current_url, raw_link))
+                                if next_url not in visited and _same_scope(next_url, self.target_netloc):
+                                    if not is_static_resource({"url": next_url}):
+                                        queue.append((next_url, depth + 1))
+
+                        if self.submit_forms and forms_submitted < self.max_forms and html_body:
+                            form_parser = FormParser()
+                            try:
+                                form_parser.feed(html_body)
+                            except Exception:
+                                pass
+                            if form_parser.forms:
+                                try:
+                                    ctx_cookies = await context.cookies()
+                                    for c in ctx_cookies or []:
+                                        if c.get("name"):
+                                            form_session.cookies.set(
+                                                c["name"],
+                                                c.get("value", ""),
+                                                domain=c.get("domain") or "",
+                                            )
+                                except Exception:
+                                    pass
+
+                            for form in form_parser.forms:
+                                if forms_submitted >= self.max_forms:
+                                    break
+                                method = str(form.get("method") or "GET").upper()
+                                action = form.get("action") or current_url
+                                action_url = _normalize_url(urljoin(current_url, action))
+                                if not _same_scope(action_url, self.target_netloc):
+                                    continue
+                                fields = form.get("inputs") or []
+                                sig = (method, action_url, tuple(sorted(str(f.get("name", "")) for f in fields)))
+                                if sig in submitted_forms:
+                                    continue
+                                submitted_forms.add(sig)
+                                form_data = _fill_form_data(fields)
+                                if not form_data:
+                                    continue
+
+                                try:
+                                    if method == "POST":
+                                        encoded = urlencode(form_data)
+                                        req_headers = {"Content-Type": "application/x-www-form-urlencoded"}
+                                        form_resp = self._http_request(
+                                            form_session,
+                                            "POST",
+                                            action_url,
+                                            headers=req_headers,
+                                            data=encoded,
+                                        )
+                                        self._record_response(history, "POST", action_url, req_headers, encoded, form_resp)
+                                    else:
+                                        sep = "&" if "?" in action_url else "?"
+                                        get_url = f"{action_url}{sep}{urlencode(form_data)}"
+                                        form_resp = self._http_request(form_session, "GET", get_url)
+                                        self._record_response(history, "GET", get_url, self.base_headers, "", form_resp)
+                                    forms_submitted += 1
+                                except requests.RequestException:
+                                    continue
+
+                if pending_tasks:
+                    await asyncio.gather(*pending_tasks, return_exceptions=True)
+                await context.close()
+                await browser.close()
+        except RuntimeError as exc:
+            msg = str(exc)
+            if "Playwright/Chromium indisponível" in msg:
+                raise
+            raise RuntimeError(f"Playwright/Chromium indisponível: {msg}") from exc
+        except Exception as exc:
+            raise RuntimeError(f"Playwright/Chromium indisponível: {exc}") from exc
+
+        return {"pages_visited": pages_visited, "forms_submitted": forms_submitted}
+
     def run(
         self,
         *,
@@ -280,20 +510,43 @@ class DastRunner:
     ) -> Dict[str, Any]:
         """Executa o fluxo DAST completo e retorna o relatório consolidado."""
         store = None
-        history = RequestHistory()
+        uses_external_history = self._external_history is not None
+        history = self._external_history if uses_external_history else RequestHistory()
+        start_history_id = history.current_id if uses_external_history else 0
 
-        if self.project_path:
+        if self.project_path and not uses_external_history:
             store = ProjectStore(self.project_path, name=f"DAST - {self.target_host}")
             store.save_scope([self.target_host])
             history.attach_project_store(store, load_existing=True)
 
+        def _scoped_entries() -> List[Dict[str, Any]]:
+            all_entries = history.get_persisted_history()
+            if not uses_external_history:
+                return all_entries
+            return [
+                e for e in all_entries
+                if int(e.get("id") or 0) > start_history_id
+                and _same_scope(str(e.get("url") or ""), self.target_netloc)
+            ]
+
+        discovery_mode = "browser" if self.use_browser else "http"
+
         try:
             # 1. Descoberta
-            discovery = self._discover_http(history)
+            self._emit_progress(f"Iniciando discovery ({discovery_mode}) em {self.target_url}...")
+            if self.use_browser:
+                discovery = self._discover_browser(history)
+            else:
+                discovery = self._discover_http(history)
+            self._emit_progress(
+                f"Discovery concluído: {discovery['pages_visited']} página(s), "
+                f"{discovery['forms_submitted']} formulário(s)."
+            )
 
             # Importação opcional de especificação OpenAPI/Swagger/Postman
             imported_api_count = 0
             if self.api_spec_path:
+                self._emit_progress(f"Importando especificação de API: {self.api_spec_path}...")
                 spec_res = load_api_spec_file(
                     self.api_spec_path,
                     base_url=self.target_url,
@@ -313,11 +566,13 @@ class DastRunner:
                         vulnerabilities=[],
                     )
                 imported_api_count = spec_res["count"]
+                self._emit_progress(f"API importada: {imported_api_count} endpoint(s).")
 
-            entries = history.get_persisted_history()
+            entries = _scoped_entries()
 
             # 2. Scan Passivo (+ Plugins)
             if self.run_passive:
+                self._emit_progress(f"Executando scan passivo em {len(entries)} requisição(ões)...")
                 plugin_mgr = None
                 if self.plugins_dir:
                     plugin_mgr = PluginManager(plugins_dir=self.plugins_dir)
@@ -331,10 +586,11 @@ class DastRunner:
             # 3. Filtro de superfície + Scan Ativo
             testable_routes_count = 0
             if self.run_active:
-                entries = history.get_persisted_history()
+                entries = _scoped_entries()
                 campaign = build_campaign(entries, name="dast", scope=[self.target_netloc])
                 routes = campaign_routes(campaign)
                 testable_routes_count = len(routes)
+                self._emit_progress(f"Executando scan ativo em {testable_routes_count} rota(s) testável(is)...")
 
                 active = ActiveScanner(
                     use_tor=False,
@@ -343,7 +599,7 @@ class DastRunner:
                     rate_limiter=self.rate_limiter,
                     session_handler=self.session_handler,
                 )
-                for route in routes:
+                for idx, route in enumerate(routes, start=1):
                     meta = route.get("campaign_metadata") or {}
                     source_id = meta.get("source_history_id") or route.get("id")
                     req_data = {
@@ -353,12 +609,16 @@ class DastRunner:
                         "headers": route.get("request_headers") or route.get("headers") or {},
                         "body": route.get("request_body") or route.get("body") or "",
                     }
+                    self._emit_progress(
+                        f"[Ativo {idx}/{testable_routes_count}] {req_data['method']} {req_data['url']}"
+                    )
                     vulns = active.scan_request(req_data) or []
                     if vulns and source_id is not None:
                         history.add_vulnerabilities_to_entry(int(source_id), vulns)
 
             # 4. Consolidação
-            final_entries = history.get_persisted_history()
+            self._emit_progress("Consolidando achados e Site Map...")
+            final_entries = _scoped_entries()
             sitemap = build_sitemap(final_entries)
             all_findings: List[Dict[str, Any]] = []
             severity_counter: Counter = Counter()
@@ -388,6 +648,7 @@ class DastRunner:
                 "target_url": self.target_url,
                 "generated_at": datetime.now().isoformat(timespec="seconds"),
                 "summary": {
+                    "discovery_mode": discovery_mode,
                     "pages_visited": discovery["pages_visited"],
                     "forms_submitted": discovery["forms_submitted"],
                     "api_endpoints_imported": imported_api_count,
@@ -421,6 +682,9 @@ class DastRunner:
             if sarif_out:
                 export_sarif_file(final_entries, sarif_out)
 
+            self._emit_progress(
+                f"DAST concluído: {len(all_findings)} achado(s) em {len(final_entries)} requisição(ões)."
+            )
             return result
         finally:
             if store is not None:

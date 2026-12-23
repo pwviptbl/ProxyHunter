@@ -41,6 +41,7 @@ from src.ui.tabs.jwt_editor_tab import JWTEditorTab
 from src.ui.tabs.comparator_tab import ComparatorTab
 from src.ui.tabs.cookie_jar_tab import CookieJarTab
 from src.ui.tabs.scanner_tab import ScannerTab
+from src.ui.tabs.dast_tab import DastTab
 from src.ui.tabs.campaign_tab import CampaignTab
 from src.ui.tabs.spider_tab import SpiderTab
 from src.ui.tabs.websocket_tab import WebSocketTab
@@ -318,6 +319,10 @@ class ProxyGUI(QMainWindow):
         # Cria e adiciona a aba do Scanner
         self.scanner_tab = ScannerTab(self.history, self.active_scanner)
         add_tab(self.scanner_tab, "Scanner")
+
+        # Cria e adiciona a aba rápida de DAST
+        self.dast_tab = DastTab(self.history, self.config, self.rate_limiter, self.session_handler)
+        add_tab(self.dast_tab, "DAST")
 
         # Cria e adiciona a aba de campanhas
         self.campaign_tab = CampaignTab(self.history, self.active_scanner)
@@ -642,10 +647,14 @@ class ProxyGUI(QMainWindow):
 
     def _on_rate_limit_updated(self, cfg: dict):
         self.rate_limiter.update_from_dict(cfg)
+        if hasattr(self, "dast_tab"):
+            self.dast_tab.set_rate_limiter(self.rate_limiter)
         log.info(f"Rate-limit atualizado: {cfg}")
 
     def _on_session_handler_updated(self, cfg: dict):
         self.session_handler.update_from_dict(cfg)
+        if hasattr(self, "dast_tab"):
+            self.dast_tab.set_session_handler(self.session_handler)
         log.info("Session Handler atualizado.")
 
     def _import_api_spec(self):

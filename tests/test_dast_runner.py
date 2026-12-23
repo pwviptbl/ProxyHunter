@@ -4,11 +4,15 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import types
 import unittest
+from unittest.mock import patch
 
 from click.testing import CliRunner
 
 from scripts.cli import cli
+from src.core.dast_runner import DastRunner
+from src.core.history import RequestHistory
 from src.core.project_store import ProjectStore
 
 try:
@@ -154,6 +158,192 @@ class DastRunnerEndToEndTest(unittest.TestCase):
         data = json.loads(res.stdout)
         self.assertFalse(data["failed_gate"])
         self.assertEqual(data["summary"]["testable_routes_scanned"], 0)
+        self.assertEqual(data["summary"]["discovery_mode"], "http")
+
+    def _make_fake_playwright_module(self, base_url):
+        class _FakeRequest:
+            def __init__(self, method, url, headers=None, post_data=""):
+                self.method = method
+                self.url = url
+                self.headers = headers or {}
+                self.post_data = post_data
+
+        class _FakeResponse:
+            def __init__(self, method, url, status, headers, text_body):
+                self.request = _FakeRequest(method, url)
+                self.url = url
+                self.status = status
+                self.headers = headers
+                self._text = text_body
+
+            async def text(self):
+                return self._text
+
+        class _FakePage:
+            def __init__(self):
+                self._listeners = {}
+                self._current_url = ""
+
+            def on(self, event, callback):
+                self._listeners.setdefault(event, []).append(callback)
+
+            async def goto(self, url, wait_until="networkidle", timeout=10000):
+                self._current_url = url
+                if url.rstrip("/") == base_url.rstrip("/"):
+                    resp = _FakeResponse(
+                        "GET",
+                        url,
+                        200,
+                        {"Content-Type": "text/html"},
+                        f'<html><body><a href="{base_url}/spa-view">SPA</a></body></html>',
+                    )
+                    xhr = _FakeResponse(
+                        "GET",
+                        f"{base_url}/api/spa-data?q=1",
+                        200,
+                        {"Content-Type": "application/json"},
+                        '{"ok": true, "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"}',
+                    )
+                    for cb in self._listeners.get("response", []):
+                        cb(resp)
+                        cb(xhr)
+                else:
+                    resp = _FakeResponse(
+                        "GET",
+                        url,
+                        200,
+                        {"Content-Type": "text/html"},
+                        "<html><body><h1>SPA View</h1></body></html>",
+                    )
+                    for cb in self._listeners.get("response", []):
+                        cb(resp)
+
+            async def content(self):
+                if self._current_url.rstrip("/") == base_url.rstrip("/"):
+                    return f'<html><body><a href="{base_url}/spa-view">SPA</a></body></html>'
+                return "<html><body><h1>SPA View</h1></body></html>"
+
+            async def evaluate(self, _script):
+                if self._current_url.rstrip("/") == base_url.rstrip("/"):
+                    return [f"{base_url}/dom-only"]
+                return []
+
+        class _FakeContext:
+            def __init__(self):
+                self.page = _FakePage()
+
+            async def new_page(self):
+                return self.page
+
+            async def cookies(self):
+                return []
+
+            async def close(self):
+                return None
+
+        class _FakeBrowser:
+            async def new_context(self, **_kwargs):
+                return _FakeContext()
+
+            async def close(self):
+                return None
+
+        class _FakeChromium:
+            async def launch(self, **_kwargs):
+                return _FakeBrowser()
+
+        class _FakePlaywrightCM:
+            async def __aenter__(self):
+                return types.SimpleNamespace(chromium=_FakeChromium())
+
+            async def __aexit__(self, *_args):
+                return False
+
+        mod = types.ModuleType("playwright.async_api")
+        mod.async_playwright = lambda: _FakePlaywrightCM()
+        return mod
+
+    def test_dast_browser_mode_captures_xhr_and_dom_links(self):
+        fake_mod = self._make_fake_playwright_module(self.base_url)
+        progress = []
+        with patch.dict(sys.modules, {"playwright.async_api": fake_mod}):
+            runner = DastRunner(
+                target_url=self.base_url,
+                max_depth=1,
+                max_pages=10,
+                run_passive=True,
+                run_active=False,
+                use_browser=True,
+                progress_callback=progress.append,
+            )
+            result = runner.run()
+
+        self.assertEqual(result["summary"]["discovery_mode"], "browser")
+        self.assertGreaterEqual(result["summary"]["pages_visited"], 3)
+        self.assertGreaterEqual(result["summary"]["total_requests"], 4)
+        self.assertIn("api", result["sitemap_tree"])
+        self.assertIn("dom-only", result["sitemap_tree"])
+        self.assertTrue(any("[Browser]" in msg for msg in progress))
+
+    def test_cli_dast_browser_flag_and_runtime_error_handling(self):
+        cli_runner = CliRunner()
+        fake_mod = self._make_fake_playwright_module(self.base_url)
+        with patch.dict(sys.modules, {"playwright.async_api": fake_mod}):
+            res = cli_runner.invoke(
+                cli,
+                ["dast", self.base_url, "--browser", "--no-active", "--json"],
+            )
+        self.assertEqual(res.exit_code, 0, res.stdout or res.output)
+        data = json.loads(res.stdout)
+        self.assertEqual(data["summary"]["discovery_mode"], "browser")
+        self.assertGreaterEqual(data["summary"]["total_requests"], 3)
+
+        failing_mod = types.ModuleType("playwright.async_api")
+
+        class _FailingCM:
+            async def __aenter__(self):
+                raise RuntimeError("Chromium ausente")
+
+            async def __aexit__(self, *_args):
+                return False
+
+        failing_mod.async_playwright = lambda: _FailingCM()
+        with patch.dict(sys.modules, {"playwright.async_api": failing_mod}):
+            err_res = cli_runner.invoke(
+                cli,
+                ["dast", self.base_url, "--browser", "--no-active"],
+            )
+        self.assertEqual(err_res.exit_code, 1)
+        self.assertIn("Playwright/Chromium indisponível", err_res.output)
+
+    def test_dast_reuses_external_history_and_isolates_current_run(self):
+        shared_history = RequestHistory()
+        shared_history.add_raw_request(
+            method="GET",
+            url="http://outro-alvo.local/antigo",
+            host="outro-alvo.local",
+            path="/antigo",
+            status=200,
+            request_headers={},
+            request_body="",
+            response_headers={"Content-Type": "text/html"},
+            response_body="<html></html>",
+            vulnerabilities=[{"type": "Old Finding", "severity": "Critical", "source": "Manual"}],
+        )
+
+        runner = DastRunner(
+            target_url=self.base_url,
+            max_pages=5,
+            run_passive=True,
+            run_active=False,
+            history=shared_history,
+        )
+        result = runner.run(fail_on="Critical")
+
+        self.assertFalse(result["failed_gate"])
+        finding_types = [f.get("type") for f in result["findings"]]
+        self.assertNotIn("Old Finding", finding_types)
+        self.assertGreater(shared_history.get_total_count(), 1)
 
 
 if __name__ == "__main__":
