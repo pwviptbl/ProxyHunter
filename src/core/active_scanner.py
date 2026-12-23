@@ -14,6 +14,20 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from .logger_config import log
 from .tor_manager import TorManager
 from .oast_client import OASTClient
+from .insertion_points import (
+    CONTROL_PARAMETER_NAMES,
+    allowed_injection_locations,
+    build_request_node_for_modules,
+    derive_injection_points_for_modules,
+    get_insertion_points,
+    is_likely_path_param,
+    iter_json_points,
+    location_allowed,
+    parse_multipart_body,
+    sanitize_headers,
+    should_skip_param,
+    try_parse_json_object,
+)
 from src.scanners.rce_oast_module import RceOastModule
 from src.scanners.sqli_module import SqlInjectionModule
 from src.scanners.ssti_module import SstiModule
@@ -29,14 +43,7 @@ class ActiveScanner:
     Realiza a varredura ativa em requisições HTTP para encontrar vulnerabilidades.
     """
 
-    CONTROL_PARAMETER_NAMES = {
-        "exec",
-        "action",
-        "method",
-        "rotina",
-        "callback",
-        "opcao",
-    }
+    CONTROL_PARAMETER_NAMES = set(CONTROL_PARAMETER_NAMES)
 
     def __init__(
         self,
@@ -169,127 +176,19 @@ class ActiveScanner:
                 pass
 
     def _parse_multipart_body(self, body: str, boundary: str) -> Dict[str, str]:
-        """Extrai campos de texto de um body multipart/form-data.
-        Ignora partes com filename= (uploads de arquivo).
-        Retorna dict {nome: valor}.
-        """
-        fields = {}
-        if not body or not boundary:
-            return fields
-        # Normaliza o boundary (remove espaços extras)
-        boundary = boundary.strip()
-        # Divide o body pelas partes
-        delimiter = f'--{boundary}'
-        parts = body.split(delimiter)
-        for part in parts:
-            # Pula partes vazias ou o terminador final '--'
-            if not part or part.strip() in ('', '--', '--\r\n', '--\n'):
-                continue
-            # Separa headers da parte do corpo
-            if '\r\n\r\n' in part:
-                headers_block, value = part.split('\r\n\r\n', 1)
-            elif '\n\n' in part:
-                headers_block, value = part.split('\n\n', 1)
-            else:
-                continue
-            # Ignora partes com filename (upload de arquivo)
-            if 'filename=' in headers_block.lower():
-                continue
-            # Extrai o nome do campo
-            name_match = re.search(r'name="([^"]+)"', headers_block, re.IGNORECASE)
-            if not name_match:
-                name_match = re.search(r"name='([^']+)'", headers_block, re.IGNORECASE)
-            if not name_match:
-                continue
-            name = name_match.group(1)
-            # Limpa o valor (remove \r\n ou -- finais)
-            value = value.rstrip('\r\n').rstrip('-')
-            fields[name] = value
-        return fields
+        return parse_multipart_body(body, boundary)
 
     def _should_skip_param(self, name: str) -> bool:
-        if not name:
-            return True
-        lower = name.lower()
-        base_name = lower.split(".")[-1]
-        if base_name in self.CONTROL_PARAMETER_NAMES:
-            return True
-        skip_fragments = (
-            "_token",
-            "csrf",
-            "xsrf",
-            "authenticity",
-            "viewstate",
-            "eventvalidation",
-            "recaptcha",
-            "captcha",
-            "g-recaptcha",
-            "_method",
-        )
-        if lower.startswith("__"):
-            return True
-        return any(fragment in lower for fragment in skip_fragments)
+        return should_skip_param(name, self.CONTROL_PARAMETER_NAMES)
 
     def _is_likely_path_param(self, name: str) -> bool:
-        if not name:
-            return False
-        lower = name.lower()
-        keywords = (
-            "file",
-            "path",
-            "dir",
-            "folder",
-            "filename",
-            "document",
-            "doc",
-            "include",
-            "template",
-            "attachment",
-            "image",
-            "img",
-            "avatar",
-            "download",
-            "upload",
-        )
-        return any(keyword in lower for keyword in keywords)
+        return is_likely_path_param(name)
 
     def _sanitize_headers(self, headers: Dict[str, str]) -> Dict[str, str]:
-        sanitized = dict(headers or {})
-        for key in list(sanitized.keys()):
-            if key.lower() in ("content-length", "proxy-connection"):
-                sanitized.pop(key, None)
-        return sanitized
+        return sanitize_headers(headers)
 
     def _get_insertion_points(self, request: Dict[str, Any]) -> List[Dict[str, Any]]:
-        points = []
-        parsed_url = urlparse(request['url'])
-        query_params = parse_qs(parsed_url.query)
-        for name, values in query_params.items():
-            for value in values:
-                if not self._should_skip_param(name):
-                    points.append({'type': 'url', 'name': name, 'value': value})
-
-        headers = {k.lower(): v for k, v in request.get('headers', {}).items()}
-        content_type = headers.get('content-type', '')
-
-        if 'application/x-www-form-urlencoded' in content_type:
-            if request.get('body'):
-                body_params = parse_qs(request['body'])
-                for name, values in body_params.items():
-                    for value in values:
-                        if not self._should_skip_param(name):
-                            points.append({'type': 'body', 'name': name, 'value': value})
-
-        elif 'multipart/form-data' in content_type:
-            # Extrai o boundary do Content-Type
-            boundary_match = re.search(r'boundary=([^;\s]+)', content_type, re.IGNORECASE)
-            if boundary_match and request.get('body'):
-                boundary = boundary_match.group(1).strip('"')
-                fields = self._parse_multipart_body(request['body'], boundary)
-                for name, value in fields.items():
-                    if not self._should_skip_param(name):
-                        points.append({'type': 'body', 'name': name, 'value': value})
-
+        points = get_insertion_points(request, self.CONTROL_PARAMETER_NAMES)
         log.debug(f"Pontos de inserção encontrados: {len(points)}")
         return points
 
@@ -327,216 +226,22 @@ class ActiveScanner:
         return modules
 
     def _build_request_node_for_modules(self, base_request: Dict[str, Any]) -> Dict[str, Any]:
-        headers = base_request.get('headers', {}) or {}
-        normalized_headers = dict(headers)
-        for key, value in headers.items():
-            lower = key.lower()
-            if lower == 'cookie' and key != 'Cookie':
-                normalized_headers['Cookie'] = value
-            if lower == 'content-type' and key != 'Content-Type':
-                normalized_headers['Content-Type'] = value
-        body = base_request.get('body', '') or ''
-        if isinstance(body, str):
-            body_blob = body.encode('utf-8', errors='ignore')
-        else:
-            body_blob = body or b''
-        return {
-            'id': base_request.get('id') or 0,
-            'method': base_request.get('method'),
-            'url': base_request.get('url'),
-            'headers': json.dumps(normalized_headers),
-            'request_body_blob': body_blob,
-        }
+        return build_request_node_for_modules(base_request)
 
     def _iter_json_points(self, data: Any, parent_key: str = "") -> List[Dict[str, str]]:
-        points = []
-        if isinstance(data, dict):
-            for key, value in data.items():
-                new_key = f"{parent_key}.{key}" if parent_key else key
-                if isinstance(value, (dict, list)):
-                    points.extend(self._iter_json_points(value, new_key))
-                else:
-                    points.append({'name': new_key, 'value': str(value)})
-        elif isinstance(data, list):
-            for i, item in enumerate(data):
-                new_key = f"{parent_key}[{i}]"
-                if isinstance(item, (dict, list)):
-                    points.extend(self._iter_json_points(item, new_key))
-                else:
-                    points.append({'name': new_key, 'value': str(item)})
-        return points
+        return iter_json_points(data, parent_key)
 
     def _try_parse_json_object(self, value: Any):
-        if not isinstance(value, str):
-            return None
-        text = value.strip()
-        if not text or text[0] not in "[{":
-            return None
-        try:
-            parsed = json.loads(text)
-        except Exception:
-            return None
-        return parsed if isinstance(parsed, (dict, list)) else None
+        return try_parse_json_object(value)
 
     def _derive_injection_points_for_modules(self, base_request: Dict[str, Any]) -> List[Dict[str, Any]]:
-        points: List[Dict[str, Any]] = []
-        point_id = 1
-        allowed_locations = self._allowed_injection_locations(base_request)
-
-        url = base_request.get('url', '')
-        headers = base_request.get('headers', {}) or {}
-        body = base_request.get('body', '') or ''
-
-        parsed_url = urlparse(url)
-        if self._location_allowed("QUERY", allowed_locations):
-            query_params = parse_qs(parsed_url.query, keep_blank_values=True)
-            for name, values in query_params.items():
-                if self._should_skip_param(name):
-                    continue
-                for value in values:
-                    points.append({
-                        'id': point_id,
-                        'location': 'QUERY',
-                        'parameter_name': name,
-                        'original_value': value,
-                    })
-                    point_id += 1
-
-        content_type = ''
-        for key, value in headers.items():
-            if key.lower() == 'content-type':
-                content_type = value
-                break
-
-        if isinstance(body, bytes):
-            body_text = body.decode('utf-8', errors='ignore')
-        else:
-            body_text = body
-
-        if 'application/x-www-form-urlencoded' in (content_type or '') and body_text and self._location_allowed("BODY_FORM", allowed_locations):
-            form_params = parse_qs(body_text, keep_blank_values=True)
-            for name, values in form_params.items():
-                if self._should_skip_param(name):
-                    continue
-                for value in values:
-                    nested_json = self._try_parse_json_object(value)
-                    if nested_json is not None:
-                        for item in self._iter_json_points(nested_json):
-                            if self._should_skip_param(item['name']):
-                                continue
-                            points.append({
-                                'id': point_id,
-                                'location': 'BODY_FORM_JSON',
-                                'parameter_name': f"{name}.{item['name']}",
-                                'container_parameter': name,
-                                'json_path': item['name'],
-                                'original_value': item['value'],
-                            })
-                            point_id += 1
-                    else:
-                        points.append({
-                            'id': point_id,
-                            'location': 'BODY_FORM',
-                            'parameter_name': name,
-                            'original_value': value,
-                        })
-                        point_id += 1
-
-        elif 'multipart/form-data' in (content_type or '') and body_text and self._location_allowed("BODY_FORM", allowed_locations):
-            boundary_match = re.search(r'boundary=([^;\s]+)', content_type, re.IGNORECASE)
-            if boundary_match:
-                boundary = boundary_match.group(1).strip('"')
-                fields = self._parse_multipart_body(body_text, boundary)
-                for name, value in fields.items():
-                    if not self._should_skip_param(name):
-                        points.append({
-                            'id': point_id,
-                            'location': 'BODY_FORM',
-                            'parameter_name': name,
-                            'original_value': value,
-                        })
-                        point_id += 1
-
-        if 'application/json' in (content_type or '') and body_text and self._location_allowed("BODY_JSON", allowed_locations):
-            try:
-                json_body = json.loads(body_text)
-                for item in self._iter_json_points(json_body):
-                    if self._should_skip_param(item['name']):
-                        continue
-                    points.append({
-                        'id': point_id,
-                        'location': 'BODY_JSON',
-                        'parameter_name': item['name'],
-                        'original_value': item['value'],
-                    })
-                    point_id += 1
-            except Exception:
-                pass
-
-        if self._location_allowed("HEADER", allowed_locations):
-            exclude_headers = {
-                'content-length', 'host', 'connection', 'accept', 'accept-encoding',
-                'accept-language', 'user-agent', 'cache-control', 'pragma',
-                'authorization', 'cookie', 'referer', 'origin', 'proxy-connection',
-                'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user',
-                'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform',
-            }
-            for name, value in headers.items():
-                if name.lower() in exclude_headers:
-                    continue
-                points.append({
-                    'id': point_id,
-                    'location': 'HEADER',
-                    'parameter_name': name,
-                    'original_value': value,
-                })
-                point_id += 1
-
-        if self._location_allowed("COOKIE", allowed_locations):
-            cookie_header = None
-            for name, value in headers.items():
-                if name.lower() == 'cookie':
-                    cookie_header = value
-                    break
-            if cookie_header:
-                cookie_parts = [c.strip() for c in cookie_header.split(';') if '=' in c]
-                for part in cookie_parts:
-                    key, value = part.split('=', 1)
-                    points.append({
-                        'id': point_id,
-                        'location': 'COOKIE',
-                        'parameter_name': key.strip(),
-                        'original_value': value.strip(),
-                    })
-                    point_id += 1
-
-        return points
+        return derive_injection_points_for_modules(base_request, self.CONTROL_PARAMETER_NAMES)
 
     def _allowed_injection_locations(self, base_request: Dict[str, Any]):
-        if "_injection_locations" in base_request:
-            locations = base_request.get("_injection_locations")
-        else:
-            locations = base_request.get("injection_locations")
-        if not locations:
-            return None
-        normalized = {str(item).upper() for item in locations}
-        if (
-            base_request.get("method", "").upper() == "GET"
-            and "BODY" in normalized
-            and "QUERY" not in normalized
-        ):
-            normalized.add("QUERY")
-        return normalized
+        return allowed_injection_locations(base_request)
 
     def _location_allowed(self, location: str, allowed_locations) -> bool:
-        if not allowed_locations:
-            return True
-        location = str(location).upper()
-        if location in allowed_locations:
-            return True
-        if location.startswith("BODY_") and "BODY" in allowed_locations:
-            return True
-        return False
+        return location_allowed(location, allowed_locations)
 
     def _module_vuln_to_dict(self, vuln: Any, base_request: Dict[str, Any], injection_point: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         evidence = vuln.evidence
