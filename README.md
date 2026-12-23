@@ -1,5 +1,7 @@
 # ProxyHunter
 
+[![CI](https://github.com/pwviptbl/ProxyHunter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pwviptbl/ProxyHunter/actions/workflows/ci.yml)
+
 Intercepta requisições HTTP para um determinado domínio e altera parâmetros específicos antes de enviar a requisição.
 
 ## Descrição
