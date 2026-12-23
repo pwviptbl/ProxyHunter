@@ -97,7 +97,7 @@ class LocalReportGenerator:
         try:
             pdf = FPDF()
             pdf.add_page()
-            pdf.set_font("Arial", size=12)
+            pdf.set_font("Helvetica", size=12)
             pdf.multi_cell(0, 10, report_content)
             pdf.output(filepath)
             log.info(f"LocalReportGenerator: PDF salvo com sucesso em {filepath}")
@@ -202,10 +202,15 @@ class LocalReportGenerator:
 
         for host, techs in technologies.items():
             if isinstance(techs, list) and techs:
-                tech_list = ", ".join([
-                    f"{tech.get('name', 'Unknown')} {tech.get('version', '')}".strip()
-                    for tech in techs
-                ])
+                formatted_techs = []
+                for tech in techs:
+                    if isinstance(tech, dict):
+                        label = f"{tech.get('name', 'Unknown')} {tech.get('version', '')}".strip()
+                    else:
+                        label = str(tech).strip()
+                    if label:
+                        formatted_techs.append(label)
+                tech_list = ", ".join(formatted_techs) if formatted_techs else "N/A"
             else:
                 tech_list = "N/A"
             lines.append(f"- {host}: {tech_list}")

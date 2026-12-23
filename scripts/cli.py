@@ -1224,5 +1224,21 @@ def agent_navigate(url, objective, username, password, headful):
     click.echo(f"  proxyhunter scan-active <ID> --file {history_out}")
 
 
+@cli.command('healthcheck')
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o diagnóstico em formato JSON.")
+def healthcheck(as_json):
+    """Verifica a saúde do ambiente, dependências, configurações e logs."""
+    from src.core.runtime_health import collect_runtime_health, format_runtime_health_text
+
+    health = collect_runtime_health()
+    if as_json:
+        click.echo(json.dumps(health, indent=2, ensure_ascii=False))
+    else:
+        click.echo(format_runtime_health_text(health))
+
+    if health.get("status") != "ok":
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     cli()

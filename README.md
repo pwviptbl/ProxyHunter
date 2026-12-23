@@ -742,10 +742,26 @@ ProxyHunter/
 ## Observações
 
 - O proxy intercepta apenas requisições HTTP. Para HTTPS, você precisará instalar o certificado CA do mitmproxy no navegador
-- As configurações (regras e porta) são salvas automaticamente no arquivo `intercept_config.json`
+- As configurações (regras e porta) são salvas automaticamente no arquivo `config/intercept_config.json`
 - O proxy mantém todos os parâmetros não configurados com seus valores originais
 - A porta padrão é 9507, mas pode ser alterada a qualquer momento via interface ou CLI
-- **NOVO:** A atividade do proxy (regras aplicadas, erros) é registrada no arquivo `proxy.log` para facilitar a depuração.
+- A atividade do proxy (regras aplicadas, erros) é registrada com rotação automática em `logs/proxy.log` para facilitar a depuração.
+
+## Diagnóstico e Testes
+
+Para verificar a saúde do ambiente (dependências, configurações, OAST, Tor, logs e módulos ativos):
+
+```bash
+./ProxyHunter-CLI.sh healthcheck
+# ou em formato JSON:
+./ProxyHunter-CLI.sh healthcheck --json
+```
+
+Para executar a suíte de testes unitários:
+
+```bash
+PYTHONPATH=. ./.venv/bin/python -m unittest discover -s tests -v
+```
 
 ## Solução de Problemas
 

@@ -18,8 +18,8 @@ Adicionado logging detalhado em todos os componentes:
 - Mostra mensagens claras quando não há dados
 - Verifica configuração da API antes de iniciar
 
-### 4. Script de Teste
-Criado `test_report_generator.py` para testar o gerador de forma independente
+### 4. Suíte de Testes
+Cobertura de testes automatizados em `tests/test_runtime_health_and_reporter.py` (substituindo o antigo script avulso `test_report_generator.py`).
 
 ## Como usar o Gerador de Relatórios
 
@@ -47,18 +47,17 @@ Criado `test_report_generator.py` para testar o gerador de forma independente
 
 ## Testando o Gerador
 
-Execute o script de teste:
+Execute a suíte de testes do gerador de relatórios e diagnóstico:
 
-```powershell
-python test_report_generator.py
+```bash
+PYTHONPATH=. ./.venv/bin/python -m unittest tests/test_runtime_health_and_reporter.py -v
 ```
 
-O script irá:
-- ✓ Verificar a configuração da API
-- ✓ Criar dados de teste
-- ✓ Gerar um relatório de exemplo
-- ✓ Salvar como PDF
-- ✓ Confirmar que o arquivo foi criado
+Os testes validam:
+- ✓ Comportamento quando não há dados no histórico
+- ✓ Geração do relatório local com resumo, vulnerabilidades e tecnologias
+- ✓ Exportação do relatório em PDF
+- ✓ Saúde do ambiente (`healthcheck`)
 
 ## Logs para Debug
 
@@ -96,13 +95,13 @@ O relatório inclui:
 
 ### Relatório não é gerado
 1. Verifique se há dados no histórico
-2. Confirme se a API Key está configurada
-3. Verifique os logs para identificar o erro
-4. Execute `test_report_generator.py` para validar a configuração
+2. Confirme se a API Key está configurada (no modo IA) ou use o modo local
+3. Verifique os logs em `logs/proxy.log` para identificar o erro
+4. Execute `./ProxyHunter-CLI.sh healthcheck` para validar o ambiente
 
 ### Erro de API Key inválida
 - Verifique se a chave está correta em `config/ai_config.json`
-- Teste com o script: `python test_report_generator.py`
+- Valide a instalação com `./ProxyHunter-CLI.sh healthcheck`
 
 ### PDF vazio ou com erro
 - Verifique os logs para ver se a IA retornou conteúdo
@@ -113,4 +112,4 @@ O relatório inclui:
 - `src/ui/pyside_gui.py` - Corrigido método e adicionados logs
 - `src/ui/workers/report_worker.py` - Adicionados logs detalhados
 - `src/core/ai_reporter.py` - Adicionados logs e tratamento de erros
-- `test_report_generator.py` - Novo script de teste
+- `tests/test_runtime_health_and_reporter.py` - Testes automatizados do gerador local e do healthcheck
