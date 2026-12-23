@@ -1758,5 +1758,74 @@ def api_graphql_introspect(endpoint_url, header, project_path, out_file, as_json
         )
 
 
+@project_group.command('export-sarif')
+@click.argument('project_path', type=click.Path(exists=True))
+@click.option('--out', 'out_file', required=True, help="Caminho do arquivo SARIF 2.1.0 de saída.")
+def project_export_sarif(project_path, out_file):
+    """Exporta os achados de um projeto (.pxh) no formato SARIF 2.1.0."""
+    from src.core.project_store import ProjectStore
+    from src.core.sarif_exporter import export_sarif_file
+
+    with ProjectStore(project_path) as store:
+        entries = store.list_history()
+    path = export_sarif_file(entries, out_file)
+    click.echo(click.style(f"✓ SARIF exportado para {path}.", fg="green"))
+
+
+@cli.group('tokens')
+def tokens_group():
+    """Analisa entropia e aleatoriedade de tokens/IDs de sessão."""
+    pass
+
+
+@tokens_group.command('analyze')
+@click.option('--file', 'input_file', default=None, type=click.Path(exists=True), help="Arquivo texto com um token por linha.")
+@click.option('--token', 'inline_tokens', multiple=True, help="Token individual (pode repetir).")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o relatório em JSON.")
+def tokens_analyze(input_file, inline_tokens, as_json):
+    """Calcula entropia de Shannon e classifica a qualidade de uma amostra de tokens."""
+    from src.core.token_analyzer import analyze_tokens, format_token_analysis_text
+
+    samples = list(inline_tokens)
+    if input_file:
+        with open(input_file, "r", encoding="utf-8") as f:
+            samples.extend(line.strip() for line in f if line.strip())
+
+    report = analyze_tokens(samples)
+    if as_json:
+        click.echo(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        click.echo(format_token_analysis_text(report))
+
+
+@cli.group('plugins')
+def plugins_group():
+    """Lista e verifica plugins externos da comunidade (PassivePlugin)."""
+    pass
+
+
+@plugins_group.command('list')
+@click.option('--dir', 'plugins_dir', default=None, help="Diretório alternativo de plugins.")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o diagnóstico em JSON.")
+def plugins_list(plugins_dir, as_json):
+    """Lista os plugins passivos carregados e eventuais erros."""
+    from src.core.plugin_loader import PluginManager
+
+    manager = PluginManager(plugins_dir=plugins_dir)
+    health = manager.load_plugins()
+    if as_json:
+        click.echo(json.dumps(health, indent=2, ensure_ascii=False))
+        return
+
+    click.echo(f"Diretório: {health['plugins_dir']}")
+    click.echo(f"Plugins carregados: {health['loaded_count']}")
+    for plugin in health["plugins"]:
+        click.echo(f"  - {plugin['name']} (v{plugin['version']}): {plugin['description']}")
+    if health["errors"]:
+        click.echo("Erros:")
+        for fname, err in health["errors"].items():
+            click.echo(f"  - {fname}: {err}")
+
+
 if __name__ == "__main__":
     cli()

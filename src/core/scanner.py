@@ -25,9 +25,15 @@ from .passive_signatures import (
 class VulnerabilityScanner:
     """Scanner de vulnerabilidades para detecção automática de problemas de segurança"""
     
-    def __init__(self, technology_detector: TechnologyDetector = None, technology_manager: TechnologyManager = None):
+    def __init__(
+        self,
+        technology_detector: TechnologyDetector = None,
+        technology_manager: TechnologyManager = None,
+        plugin_manager=None,
+    ):
         self.technology_detector = technology_detector
         self.technology_manager = technology_manager
+        self.plugin_manager = plugin_manager
         self._lock = threading.Lock()
         self.sql_injection_patterns = list(SQL_INJECTION_PATTERNS)
         self.xss_reflection_patterns = list(XSS_REFLECTION_PATTERNS)
@@ -92,6 +98,8 @@ class VulnerabilityScanner:
             vulnerabilities.extend(self._detect_insecure_cookies(request_data, response_data))
             vulnerabilities.extend(self._detect_information_leakage(request_data, response_data))
             vulnerabilities.extend(self._scan_javascript_content(request_data, response_data))
+            if self.plugin_manager is not None:
+                vulnerabilities.extend(self.plugin_manager.run_passive_plugins(request_data, response_data))
             return vulnerabilities
 
     def _scan_for_secrets(self, request_data: Dict, response_data: Dict) -> List[Dict]:

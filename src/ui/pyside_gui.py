@@ -9,7 +9,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QPushButton, QLabel, QLineEdit, QGroupBox, QMessageBox, QTabWidget,
                                QTableView, QAbstractItemView, QGridLayout, QHeaderView, QDialog,
-                               QScrollArea, QFileDialog)
+                               QScrollArea, QFileDialog, QInputDialog)
 
 from mitmproxy import options
 from mitmproxy.tools.dump import DumpMaster
@@ -49,6 +49,7 @@ from src.ui.tabs.browser_automation_tab import BrowserAutomationTab
 from src.ui.tabs.sitemap_tab import SiteMapTab
 from src.ui.tabs.session_tab import SessionTab
 from src.ui.tabs.rbac_tab import RbacTab
+from src.ui.tabs.sequencer_tab import SequencerTab
 
 from src.ui.dialogs.ai_config_dialog import AIConfigDialog
 from src.ui.dialogs.generate_report_dialog import GenerateReportDialog
@@ -197,6 +198,12 @@ class ProxyGUI(QMainWindow):
         import_api_action = project_menu.addAction("Importar API (OpenAPI / Swagger / Postman)...")
         import_api_action.triggered.connect(self._import_api_spec)
 
+        graphql_action = project_menu.addAction("Introspecção GraphQL...")
+        graphql_action.triggered.connect(self._introspect_graphql)
+
+        export_sarif_action = project_menu.addAction("Exportar SARIF 2.1.0 (.sarif)...")
+        export_sarif_action.triggered.connect(self._export_sarif)
+
         # Menu de Relatório
         report_menu = self.menu_bar.addMenu("Relatório")
 
@@ -284,6 +291,10 @@ class ProxyGUI(QMainWindow):
         self.jwt_editor_tab = JWTEditorTab()
         self.jwt_editor_tab.send_to_repeater_requested.connect(self.send_to_repeater)
         add_tab(self.jwt_editor_tab, "JWT Editor")
+
+        # Cria e adiciona a aba de Entropia de Tokens (Sequencer)
+        self.sequencer_tab = SequencerTab(self.cookie_manager)
+        add_tab(self.sequencer_tab, "Entropia")
 
         # Cria e adiciona a aba de comparador
         self.comparator_tab = ComparatorTab()
@@ -677,6 +688,65 @@ class ProxyGUI(QMainWindow):
             "Importar API",
             f"{result['count']} endpoint(s) importado(s) do formato '{result['format']}'.",
         )
+
+    def _introspect_graphql(self):
+        from src.core.graphql_helper import build_graphql_entries, introspect_endpoint
+
+        endpoint_url, ok = QInputDialog.getText(
+            self,
+            "Introspecção GraphQL",
+            "URL do endpoint GraphQL:",
+            text="https://alvo.local/graphql",
+        )
+        if not ok or not endpoint_url.strip():
+            return
+        result = introspect_endpoint(endpoint_url.strip())
+        if not result.get("ok"):
+            QMessageBox.warning(self, "GraphQL", f"Falha na introspecção:\n{result.get('error')}")
+            return
+        schema = result["schema"]
+        entries = build_graphql_entries(endpoint_url.strip(), schema, start_id=self.history.current_id + 1)
+        for entry in entries:
+            self.history.add_raw_request(
+                method=entry["method"],
+                url=entry["url"],
+                host=entry["host"],
+                path=entry["path"],
+                status=entry["status"],
+                request_headers=entry["request_headers"],
+                request_body=entry["request_body"],
+                response_headers=entry["response_headers"],
+                response_body=entry["response_body"],
+                vulnerabilities=entry["vulnerabilities"],
+                elapsed_ms=entry["elapsed_ms"],
+            )
+        self.history_tab.refresh_data()
+        if hasattr(self, "sitemap_tab"):
+            self.sitemap_tab.refresh_sitemap()
+        QMessageBox.information(
+            self,
+            "GraphQL",
+            f"Introspecção concluída: {len(schema.get('queries') or [])} query(ies) e "
+            f"{len(schema.get('mutations') or [])} mutation(s) adicionadas ao Histórico e Site Map.",
+        )
+
+    def _export_sarif(self):
+        from src.core.sarif_exporter import export_sarif_file
+
+        entries = self.history.get_persisted_history()
+        filepath, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar Achados em SARIF 2.1.0",
+            "proxyhunter_findings.sarif",
+            "SARIF (*.sarif *.json);;Todos os arquivos (*)",
+        )
+        if not filepath:
+            return
+        try:
+            export_sarif_file(entries, filepath)
+            QMessageBox.information(self, "Exportar SARIF", f"Arquivo SARIF salvo em:\n{filepath}")
+        except Exception as e:
+            QMessageBox.critical(self, "Exportar SARIF", f"Erro ao exportar SARIF:\n{e}")
 
     # --- Processamento de Eventos da UI ---
     def _process_ui_queue(self):
