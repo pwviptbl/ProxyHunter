@@ -1,5 +1,19 @@
 import logging
+from logging.handlers import RotatingFileHandler
+import os
 import sys
+from pathlib import Path
+
+from src.core.constants import BASE_DIR
+
+
+def get_log_file_path() -> Path:
+    """Retorna o caminho absoluto do arquivo de log principal."""
+    log_dir_env = os.getenv("PROXYHUNTER_LOG_DIR")
+    log_dir = Path(log_dir_env) if log_dir_env else (BASE_DIR / "logs")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    return log_dir / "proxy.log"
+
 
 def setup_logger():
     """
@@ -20,8 +34,14 @@ def setup_logger():
         datefmt='%Y-%m-%d %H:%M:%S'
     )
 
-    # Handler para salvar logs em um arquivo
-    file_handler = logging.FileHandler('proxy.log', mode='a', encoding='utf-8')
+    # Handler rotativo para salvar logs em logs/proxy.log (5 MB x 5 backups)
+    log_file = get_log_file_path()
+    file_handler = RotatingFileHandler(
+        log_file,
+        maxBytes=5 * 1024 * 1024,
+        backupCount=5,
+        encoding='utf-8',
+    )
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
 
@@ -33,6 +53,7 @@ def setup_logger():
     logger.addHandler(console_handler)
 
     return logger
+
 
 # Instância única do logger para ser importada por outros módulos
 log = setup_logger()

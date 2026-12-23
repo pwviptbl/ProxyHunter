@@ -23,14 +23,16 @@ class OASTClient:
         :param type_prefix: Um prefixo para ajudar a identificar o tipo de teste.
         :return: Uma tupla contendo (interaction_id, payload_domain).
         """
+        if not self.base_domain:
+            raise ValueError("OAST base_domain não configurado.")
         random_string = secrets.token_hex(8)
         interaction_id = f"pxh-{type_prefix}-{random_string}"
         payload_domain = f"{interaction_id}.{self.base_domain}"
         return interaction_id, payload_domain
 
     def is_available(self) -> bool:
-        """Checa se o endpoint OAST esta alcançavel."""
-        if not self.api_url:
+        """Checa se o cliente OAST está configurado e se o endpoint está alcançável."""
+        if not self.api_url or not self.api_key or not self.base_domain:
             return False
         try:
             response = requests.get(self.api_url, timeout=3)

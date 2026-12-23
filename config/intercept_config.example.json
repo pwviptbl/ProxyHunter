@@ -15,5 +15,10 @@
       "param_value": "999",
       "enabled": true
     }
-  ]
+  ],
+  "oast": {
+    "api_url": "",
+    "api_key": "",
+    "base_domain": ""
+  }
 }

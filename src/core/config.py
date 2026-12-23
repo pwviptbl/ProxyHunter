@@ -6,8 +6,10 @@ import uuid
 from urllib.parse import urlparse
 import fnmatch
 
+from src.core.constants import BASE_DIR
+
 # --- AI Config ---
-AI_CONFIG_FILE = os.path.join("config", "ai_config.json")
+AI_CONFIG_FILE = str(BASE_DIR / "config" / "ai_config.json")
 
 def get_default_ai_config():
     """Retorna a configuração padrão da IA."""
@@ -46,7 +48,7 @@ def save_ai_config(config: dict):
         return False
 
 # --- Intercept Config ---
-INTERCEPT_CONFIG_FILE = os.path.join("config", "intercept_config.json")
+INTERCEPT_CONFIG_FILE = str(BASE_DIR / "config" / "intercept_config.json")
 
 class InterceptConfig:
     """Gerencia a configuração do interceptador"""
@@ -72,10 +74,10 @@ class InterceptConfig:
         self.tor_control_port = 9051
         self.tor_auto_start = False
 
-        # Configurações OAST
-        self.oast_api_url = "http://144.126.216.70/api.php"
-        self.oast_api_key = "abc123def456ghi789jkl012mno345pqr678stu901vwx234yz"
-        self.oast_base_domain = "callback.localhost"
+        # Configurações OAST (exigem configuração explícita via arquivo ou variáveis de ambiente)
+        self.oast_api_url = os.getenv("PROXYHUNTER_OAST_API_URL", "").strip()
+        self.oast_api_key = os.getenv("PROXYHUNTER_OAST_API_KEY", "").strip()
+        self.oast_base_domain = os.getenv("PROXYHUNTER_OAST_BASE_DOMAIN", "").strip()
 
         # Modulos do scanner ativo
         self.active_scan_modules = self._get_default_active_scan_modules()
@@ -163,6 +165,9 @@ class InterceptConfig:
                 },
                 'active_scan_modules': self.active_scan_modules
             }
+            parent_dir = os.path.dirname(self.config_file)
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
             with open(self.config_file, 'w', encoding='utf-8') as f:
                 json.dump(config_data, f, indent=2, ensure_ascii=False)
             return True

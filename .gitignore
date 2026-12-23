@@ -35,8 +35,10 @@ env/
 
 # Configuration files (pode conter dados sensíveis)
 intercept_config.json
+/config/intercept_config.json
 .copilot_token_cache.json
 .github_oauth_token.json
+.codex
 
 # mitmproxy
 .mitmproxy/
@@ -53,8 +55,14 @@ intercept_config.json
 .DS_Store
 Thumbs.db
 
+# Tests & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
 # Logs
 proxy.log
+*.log
 /config/ai_config.json
 logs/
 

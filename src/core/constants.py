@@ -14,8 +14,8 @@ BASE_DIR = Path(__file__).parent.parent.parent.absolute()
 # GITHUB OAUTH CONFIGURATION
 # ============================================================================
 
-# OAuth Client ID do VSCode Copilot (OpenClaw/VSCode)
-GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98"
+# OAuth Client ID do GitHub Copilot (pode ser sobrescrito via PROXYHUNTER_GITHUB_CLIENT_ID)
+GITHUB_CLIENT_ID = os.getenv("PROXYHUNTER_GITHUB_CLIENT_ID", "Iv1.b507a08c87ecfe98")
 
 # URLs de autenticação GitHub
 GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code"

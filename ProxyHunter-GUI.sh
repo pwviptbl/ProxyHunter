@@ -1,7 +1,12 @@
 #!/bin/bash
 
 # ProxyHunter Launcher Script for Linux/Mac
-# Este script cria um ambiente virtual, instala dependências e inicia a aplicação
+# Este script cria um ambiente virtual quando necessario, sincroniza dependencias e inicia a aplicacao
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
 echo "🚀 Iniciando ProxyHunter ..."
 
@@ -32,35 +37,21 @@ if [ "$(uname)" = "Linux" ]; then
     fi
 fi
 
+CREATED_VENV=0
 # Cria o ambiente virtual se não existir
 if [ ! -d ".venv" ]; then
     echo "📦 Criando ambiente virtual..."
     python3 -m venv .venv
-    if [ $? -ne 0 ]; then
-        echo "❌ Falha ao criar o ambiente virtual"
-        exit 1
-    fi
+    CREATED_VENV=1
 fi
 
-echo "✅ Ambiente virtual encontrado, ativando..."
 source .venv/bin/activate
-if [ $? -ne 0 ]; then
-    echo "❌ Falha ao ativar o ambiente virtual"
-    exit 1
-fi
 
-echo "📦 Atualizando pip..."
-python -m pip install --upgrade pip
-if [ $? -ne 0 ]; then
-    echo "❌ Falha ao atualizar o pip"
-    exit 1
-fi
-
-echo "📥 Instalando/atualizando dependências..."
-pip install -r config/requirements.txt
-if [ $? -ne 0 ]; then
-    echo "❌ Falha ao instalar as dependências"
-    exit 1
+DEPS_MARKER=".venv/.deps_installed"
+if [ "$CREATED_VENV" = "1" ] || [ "${PROXYHUNTER_UPDATE_DEPS:-0}" = "1" ] || [ ! -f "$DEPS_MARKER" ] || [ "config/requirements.txt" -nt "$DEPS_MARKER" ]; then
+    echo "📥 Instalando/atualizando dependências..."
+    python -m pip install -r config/requirements.txt
+    touch "$DEPS_MARKER"
 fi
 
 # Verifica o arquivo de configuração da IA
@@ -72,6 +63,8 @@ if [ ! -f "$AI_CONFIG" ]; then
     cp "$AI_CONFIG_EXAMPLE" "$AI_CONFIG"
 fi
 
+export PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:$PYTHONPATH}"
+
 # Inicia a aplicação
 echo "🎯 Iniciando ProxyHunter..."
-python scripts/pyside_proxy.py
+exec python scripts/pyside_proxy.py "$@"
