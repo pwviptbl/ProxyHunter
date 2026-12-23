@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: config/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r config/requirements.txt
+
+      - name: Validate shell scripts
+        run: bash -n ProxyHunter-CLI.sh ProxyHunter-GUI.sh
+
+      - name: Check Python syntax
+        run: python -m py_compile scripts/cli.py src/core/*.py src/scanners/*.py
+
+      - name: Run unit tests
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s tests -v
+
+      - name: Run CLI healthcheck
+        env:
+          PYTHONPATH: .
+        run: python scripts/cli.py healthcheck
