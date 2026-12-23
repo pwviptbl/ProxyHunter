@@ -1373,5 +1373,179 @@ def project_note(project_path, target_type, target_key, text, list_all):
         click.echo(click.style(f"✓ Anotação salva para {target_type}:{target_key}.", fg="green"))
 
 
+@cli.group('session')
+def session_group():
+    """Configura e testa o Session Handler (macro de reautenticação)."""
+    pass
+
+
+@session_group.command('status')
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json.")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe a configuração em JSON.")
+def session_status(config_file, as_json):
+    """Exibe o status e configuração atual do Session Handler."""
+    cfg = InterceptConfig(config_file)
+    data = cfg.get_session_handler_config()
+    if as_json:
+        click.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    click.echo(f"Session Handler: {'ativo' if data.get('enabled') else 'desativado'}")
+    click.echo(f"Macro: {data.get('macro_method', 'POST')} {data.get('macro_url') or '(não configurada)'}")
+    click.echo(f"Escopo: {', '.join(data.get('scope_hosts') or []) or '(todos)'}")
+    click.echo(f"Status de expiração: {data.get('expire_status_codes', [401])}")
+    click.echo(f"Injeção de header: {data.get('inject_header_name', 'Authorization')} (prefixo: {repr(data.get('inject_header_prefix', 'Bearer '))})")
+
+
+@session_group.command('configure')
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json.")
+@click.option('--enable/--disable', default=None, help="Ativa ou desativa o Session Handler.")
+@click.option('--macro-url', default=None, help="URL da macro de login/renovação.")
+@click.option('--macro-method', default=None, help="Método HTTP da macro (ex.: POST, GET).")
+@click.option('--macro-body', default=None, help="Corpo da macro.")
+@click.option('--macro-header', multiple=True, help="Cabeçalho no formato 'Chave: Valor' (pode repetir).")
+@click.option('--expire-status', multiple=True, type=int, help="Status HTTP que indica sessão expirada (pode repetir).")
+@click.option('--expire-redirect-regex', default=None, help="Regex no Location de redirect 3xx.")
+@click.option('--expire-body-regex', default=None, help="Regex no body indicando sessão expirada.")
+@click.option('--json-token-path', default=None, help="Caminho JSON do token (ex.: data.access_token).")
+@click.option('--header-token-name', default=None, help="Nome do header com o token na resposta.")
+@click.option('--body-token-regex', default=None, help="Regex para extrair token/CSRF do body.")
+@click.option('--inject-header', default=None, help="Header de destino para o token.")
+@click.option('--inject-prefix', default=None, help="Prefixo do header de destino (ex.: 'Bearer ').")
+@click.option('--scope', multiple=True, help="Host/glob de escopo da sessão (pode repetir).")
+def session_configure(
+    config_file,
+    enable,
+    macro_url,
+    macro_method,
+    macro_body,
+    macro_header,
+    expire_status,
+    expire_redirect_regex,
+    expire_body_regex,
+    json_token_path,
+    header_token_name,
+    body_token_regex,
+    inject_header,
+    inject_prefix,
+    scope,
+):
+    """Atualiza a configuração do Session Handler."""
+    cfg = InterceptConfig(config_file)
+    data = cfg.get_session_handler_config()
+    if enable is not None:
+        data['enabled'] = enable
+    if macro_url is not None:
+        data['macro_url'] = macro_url
+    if macro_method is not None:
+        data['macro_method'] = macro_method.upper()
+    if macro_body is not None:
+        data['macro_body'] = macro_body
+    if macro_header:
+        parsed_headers = dict(data.get('macro_headers') or {})
+        for raw_h in macro_header:
+            if ':' in raw_h:
+                hk, hv = raw_h.split(':', 1)
+                parsed_headers[hk.strip()] = hv.strip()
+        data['macro_headers'] = parsed_headers
+    if expire_status:
+        data['expire_status_codes'] = list(expire_status)
+    if expire_redirect_regex is not None:
+        data['expire_redirect_regex'] = expire_redirect_regex
+    if expire_body_regex is not None:
+        data['expire_body_regex'] = expire_body_regex
+    if json_token_path is not None:
+        data['json_token_path'] = json_token_path
+    if header_token_name is not None:
+        data['header_token_name'] = header_token_name
+    if body_token_regex is not None:
+        data['body_token_regex'] = body_token_regex
+    if inject_header is not None:
+        data['inject_header_name'] = inject_header
+    if inject_prefix is not None:
+        data['inject_header_prefix'] = inject_prefix
+    if scope:
+        data['scope_hosts'] = list(scope)
+
+    ok, msg = cfg.set_session_handler_config(data)
+    if ok:
+        click.echo(click.style(f"✓ {msg}", fg="green"))
+    else:
+        click.echo(click.style(f"✗ {msg}", fg="red"), err=True)
+        sys.exit(1)
+
+
+@session_group.command('test')
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json.")
+def session_test(config_file):
+    """Executa a macro de sessão configurada e exibe o resultado."""
+    from src.core.session_handler import SessionHandler
+
+    cfg = InterceptConfig(config_file)
+    handler = SessionHandler.from_dict(cfg.get_session_handler_config())
+    result = handler.refresh_session()
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if not result.get('ok'):
+        sys.exit(1)
+
+
+@cli.group('ratelimit')
+def ratelimit_group():
+    """Configura rate-limit (RPS) e concorrência máxima por host."""
+    pass
+
+
+@ratelimit_group.command('show')
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json.")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe a configuração em JSON.")
+def ratelimit_show(config_file, as_json):
+    """Exibe os limites globais e overrides por host."""
+    cfg = InterceptConfig(config_file)
+    data = cfg.get_rate_limit_config()
+    if as_json:
+        click.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    click.echo(f"RPS global: {data.get('requests_per_second', 0.0)} (0 = ilimitado)")
+    click.echo(f"Concorrência máxima global: {data.get('max_concurrency', 0)} (0 = ilimitada)")
+    overrides = data.get('host_overrides') or {}
+    if not overrides:
+        click.echo("Overrides por host: nenhum")
+    else:
+        click.echo("Overrides por host:")
+        for host, limits in overrides.items():
+            click.echo(f"  - {host}: rps={limits.get('requests_per_second', '-')}, concurrency={limits.get('max_concurrency', '-')}")
+
+
+@ratelimit_group.command('set')
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json.")
+@click.option('--rps', type=float, default=None, help="Requisições por segundo (0 = ilimitado).")
+@click.option('--concurrency', type=int, default=None, help="Concorrência máxima (0 = ilimitada).")
+@click.option('--host', default=None, help="Host/glob para override específico.")
+def ratelimit_set(config_file, rps, concurrency, host):
+    """Define limites globais ou override por host."""
+    cfg = InterceptConfig(config_file)
+    data = cfg.get_rate_limit_config()
+    if host:
+        overrides = dict(data.get('host_overrides') or {})
+        entry = dict(overrides.get(host.lower(), {}))
+        if rps is not None:
+            entry['requests_per_second'] = max(0.0, rps)
+        if concurrency is not None:
+            entry['max_concurrency'] = max(0, concurrency)
+        overrides[host.lower()] = entry
+        data['host_overrides'] = overrides
+    else:
+        if rps is not None:
+            data['requests_per_second'] = max(0.0, rps)
+        if concurrency is not None:
+            data['max_concurrency'] = max(0, concurrency)
+
+    ok, msg = cfg.set_rate_limit_config(data)
+    if ok:
+        click.echo(click.style(f"✓ {msg}", fg="green"))
+    else:
+        click.echo(click.style(f"✗ {msg}", fg="red"), err=True)
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     cli()

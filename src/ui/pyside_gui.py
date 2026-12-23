@@ -47,6 +47,7 @@ from src.ui.tabs.websocket_tab import WebSocketTab
 from src.ui.tabs.technologies_tab import TechnologiesTab
 from src.ui.tabs.browser_automation_tab import BrowserAutomationTab
 from src.ui.tabs.sitemap_tab import SiteMapTab
+from src.ui.tabs.session_tab import SessionTab
 
 from src.ui.dialogs.ai_config_dialog import AIConfigDialog
 from src.ui.dialogs.generate_report_dialog import GenerateReportDialog
@@ -55,6 +56,8 @@ from src.core.ai_reporter import AIReportGenerator
 from src.core.local_reporter import LocalReportGenerator
 from src.core.database import DatabaseManager
 from src.core.project_store import ProjectStore
+from src.core.rate_limiter import HostRateLimiter
+from src.core.session_handler import SessionHandler
 
 class ProxyGUI(QMainWindow):
     """Interface gráfica em PySide6 para o proxy interceptador."""
@@ -75,11 +78,18 @@ class ProxyGUI(QMainWindow):
         self.spider = Spider()
         self.websocket_history = WebSocketHistory()
         self.technology_manager = TechnologyManager()
+        self.rate_limiter = HostRateLimiter.from_dict(self.config.get_rate_limit_config())
+        self.session_handler = SessionHandler.from_dict(
+            self.config.get_session_handler_config(),
+            cookie_manager=self.cookie_manager,
+        )
         self.active_scanner = ActiveScanner(
             use_tor=self.config.get_tor_enabled(),
             tor_port=self.config.get_tor_port(),
             oast_client=OASTClient(self.config),
-            enabled_modules=self.config.get_active_scan_modules()
+            enabled_modules=self.config.get_active_scan_modules(),
+            rate_limiter=self.rate_limiter,
+            session_handler=self.session_handler,
         )
         # Estado da aplicação
         self.project_store = None
@@ -276,6 +286,12 @@ class ProxyGUI(QMainWindow):
         # Cria e adiciona a aba do Cookie Jar
         self.cookie_jar_tab = CookieJarTab(self.cookie_manager)
         add_tab(self.cookie_jar_tab, "Cookie")
+
+        # Cria e adiciona a aba de Sessão & Rate-Limit
+        self.session_tab = SessionTab(self.config, self.cookie_manager)
+        self.session_tab.rate_limit_updated.connect(self._on_rate_limit_updated)
+        self.session_tab.session_handler_updated.connect(self._on_session_handler_updated)
+        add_tab(self.session_tab, "Sessão & Rate-Limit")
         
         # Cria e adiciona a aba do Scanner
         self.scanner_tab = ScannerTab(self.history, self.active_scanner)
@@ -601,6 +617,14 @@ class ProxyGUI(QMainWindow):
         self._update_window_title()
         if not silent:
             QMessageBox.information(self, "Projeto", "Projeto fechado.")
+
+    def _on_rate_limit_updated(self, cfg: dict):
+        self.rate_limiter.update_from_dict(cfg)
+        log.info(f"Rate-limit atualizado: {cfg}")
+
+    def _on_session_handler_updated(self, cfg: dict):
+        self.session_handler.update_from_dict(cfg)
+        log.info("Session Handler atualizado.")
 
     # --- Processamento de Eventos da UI ---
     def _process_ui_queue(self):

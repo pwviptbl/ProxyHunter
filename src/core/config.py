@@ -81,8 +81,43 @@ class InterceptConfig:
 
         # Modulos do scanner ativo
         self.active_scan_modules = self._get_default_active_scan_modules()
+
+        # Configuracoes de Rate-Limit e Session Handler
+        self.rate_limit = self._get_default_rate_limit_config()
+        self.session_handler = self._get_default_session_handler_config()
         
         self.load_config()
+
+    @staticmethod
+    def _get_default_rate_limit_config():
+        return {
+            'requests_per_second': 0.0,
+            'max_concurrency': 0,
+            'host_overrides': {},
+        }
+
+    @staticmethod
+    def _get_default_session_handler_config():
+        return {
+            'enabled': False,
+            'name': 'default',
+            'scope_hosts': [],
+            'expire_status_codes': [401],
+            'expire_redirect_regex': '',
+            'expire_body_regex': '',
+            'macro_method': 'POST',
+            'macro_url': '',
+            'macro_headers': {},
+            'macro_body': '',
+            'macro_timeout': 10.0,
+            'capture_cookies': True,
+            'json_token_path': '',
+            'header_token_name': '',
+            'body_token_regex': '',
+            'inject_header_name': 'Authorization',
+            'inject_header_prefix': 'Bearer ',
+            'max_retries': 1,
+        }
 
     @staticmethod
     def _get_default_active_scan_modules():
@@ -137,6 +172,19 @@ class InterceptConfig:
                         self.active_scan_modules = {name: (name in modules_config) for name in default_modules.keys()}
                     else:
                         self.active_scan_modules = dict(default_modules)
+
+                    # Carrega configuracoes de rate-limit e session handler
+                    rate_cfg = data.get('rate_limit')
+                    default_rate = self._get_default_rate_limit_config()
+                    if isinstance(rate_cfg, dict):
+                        default_rate.update(rate_cfg)
+                    self.rate_limit = default_rate
+
+                    session_cfg = data.get('session_handler')
+                    default_session = self._get_default_session_handler_config()
+                    if isinstance(session_cfg, dict):
+                        default_session.update(session_cfg)
+                    self.session_handler = default_session
             except Exception as e:
                 print(f"Erro ao carregar config: {e}")
                 # Mantém os padrões em caso de erro
@@ -163,7 +211,9 @@ class InterceptConfig:
                     'api_key': self.oast_api_key,
                     'base_domain': self.oast_base_domain
                 },
-                'active_scan_modules': self.active_scan_modules
+                'active_scan_modules': self.active_scan_modules,
+                'rate_limit': self.rate_limit,
+                'session_handler': self.session_handler
             }
             parent_dir = os.path.dirname(self.config_file)
             if parent_dir:
@@ -452,4 +502,34 @@ class InterceptConfig:
         self.active_scan_modules = modules
         if self.save_config():
             return True, "Configuracao de modulos atualizada."
+        return False, "Erro ao salvar configuracao."
+
+    def get_rate_limit_config(self):
+        """Retorna configuracao de rate-limit e concorrencia por host."""
+        return dict(self.rate_limit)
+
+    def set_rate_limit_config(self, config_dict: dict):
+        """Define e persiste configuracao de rate-limit por host."""
+        if not isinstance(config_dict, dict):
+            return False, "Formato invalido para rate-limit."
+        merged = self._get_default_rate_limit_config()
+        merged.update(config_dict)
+        self.rate_limit = merged
+        if self.save_config():
+            return True, "Configuracao de rate-limit atualizada."
+        return False, "Erro ao salvar configuracao."
+
+    def get_session_handler_config(self):
+        """Retorna configuracao do Session Handler."""
+        return dict(self.session_handler)
+
+    def set_session_handler_config(self, config_dict: dict):
+        """Define e persiste configuracao do Session Handler."""
+        if not isinstance(config_dict, dict):
+            return False, "Formato invalido para session handler."
+        merged = self._get_default_session_handler_config()
+        merged.update(config_dict)
+        self.session_handler = merged
+        if self.save_config():
+            return True, "Configuracao de sessao atualizada."
         return False, "Erro ao salvar configuracao."

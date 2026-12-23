@@ -15,6 +15,8 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from .logger_config import log
 from .tor_manager import TorManager
 from .oast_client import OASTClient
+from .rate_limiter import HostRateLimiter
+from .session_handler import SessionHandler
 from .insertion_points import (
     CONTROL_PARAMETER_NAMES,
     allowed_injection_locations,
@@ -52,7 +54,9 @@ class ActiveScanner:
         tor_port: int = 9050,
         oast_client: Optional[OASTClient] = None,
         enabled_modules: Optional[Union[Dict[str, bool], Iterable[str]]] = None,
-        log_callback=None
+        log_callback=None,
+        rate_limiter: Optional[HostRateLimiter] = None,
+        session_handler: Optional[SessionHandler] = None,
     ):
         self.session = requests.Session()
         self.session.verify = False
@@ -66,6 +70,8 @@ class ActiveScanner:
             self.oast_available = True
         self.enabled_modules = enabled_modules
         self.log_callback = log_callback  # callback(msg: str) chamado para cada teste
+        self.rate_limiter = rate_limiter
+        self.session_handler = session_handler
         self._current_scan_label = None
         self.scan_modules = self._load_scan_modules()
         self._logs_dir = None
@@ -83,13 +89,24 @@ class ActiveScanner:
         log.info("Scanner Ativo inicializado.")
 
     def _send_request(self, method, url, headers=None, data=None, timeout=10):
-        """Envia requisição usando TOR se configurado, com bypass para local addresses. Thread-safe."""
-        with self._lock:
-            if self.use_tor and self.tor_manager:
-                with self.tor_manager.tor_context(target_url=url):
-                    return self.session.request(method, url, headers=headers, data=data, timeout=timeout, allow_redirects=False)
-            else:
-                return self.session.request(method, url, headers=headers, data=data, timeout=timeout, allow_redirects=False)
+        """Envia requisição com rate-limit por host, renovação de sessão e TOR. Thread-safe."""
+        def _do_send(req_headers):
+            if self.rate_limiter is not None:
+                with self.rate_limiter.acquire(url):
+                    with self._lock:
+                        if self.use_tor and self.tor_manager:
+                            with self.tor_manager.tor_context(target_url=url):
+                                return self.session.request(method, url, headers=req_headers, data=data, timeout=timeout, allow_redirects=False)
+                        return self.session.request(method, url, headers=req_headers, data=data, timeout=timeout, allow_redirects=False)
+            with self._lock:
+                if self.use_tor and self.tor_manager:
+                    with self.tor_manager.tor_context(target_url=url):
+                        return self.session.request(method, url, headers=req_headers, data=data, timeout=timeout, allow_redirects=False)
+                return self.session.request(method, url, headers=req_headers, data=data, timeout=timeout, allow_redirects=False)
+
+        if self.session_handler is not None and self.session_handler.enabled:
+            return self.session_handler.execute_with_retry(_do_send, url, headers=headers, session=self.session)
+        return _do_send(headers)
 
     def _ensure_logs_dir(self) -> str:
         if not self._logs_dir:
