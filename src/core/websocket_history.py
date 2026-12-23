@@ -95,6 +95,64 @@ class WebSocketHistory:
         """Retorna informações sobre uma conexão específica"""
         return self.connections.get(flow_id)
 
+    def filter_messages(
+        self,
+        flow_id: str,
+        query: str = "",
+        direction: str = "all",
+        msg_type: str = "all",
+    ) -> List[Dict]:
+        """Filtra mensagens de uma conexão por texto/hex, direção e tipo (text/binary)."""
+        messages = self.messages.get(flow_id, [])
+        needle = str(query or "").strip().lower()
+        direction = str(direction or "all").strip().lower()
+        msg_type = str(msg_type or "all").strip().lower()
+
+        filtered = []
+        for msg in messages:
+            if direction == "client" and not msg.get("from_client"):
+                continue
+            if direction == "server" and msg.get("from_client"):
+                continue
+            if msg_type == "text" and msg.get("is_binary"):
+                continue
+            if msg_type == "binary" and not msg.get("is_binary"):
+                continue
+            if needle and needle not in str(msg.get("content", "")).lower():
+                continue
+            filtered.append(msg)
+        return filtered
+
+    def export_connection(self, flow_id: str) -> Optional[Dict]:
+        """Exporta uma conexão e suas mensagens em formato serializável JSON."""
+        conn = self.connections.get(flow_id)
+        if not conn:
+            return None
+        return {
+            "connection": {
+                **conn,
+                "start_time": conn["start_time"].isoformat(timespec="seconds") if conn.get("start_time") else None,
+                "end_time": conn["end_time"].isoformat(timespec="seconds") if conn.get("end_time") else None,
+            },
+            "messages": [
+                {
+                    **msg,
+                    "timestamp": msg["timestamp"].isoformat(timespec="milliseconds") if msg.get("timestamp") else None,
+                }
+                for msg in self.messages.get(flow_id, [])
+            ],
+        }
+
+    def export_all(self) -> Dict:
+        """Exporta todas as conexões e mensagens WebSocket em formato JSON."""
+        return {
+            "connections": [
+                exported
+                for flow_id in self.connections.keys()
+                if (exported := self.export_connection(flow_id)) is not None
+            ]
+        }
+
     def clear_history(self):
         """Limpa todo o histórico de WebSocket"""
         self.connections = {}

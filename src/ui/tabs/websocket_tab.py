@@ -1,7 +1,9 @@
+import json
 from PySide6.QtCore import Qt, Signal, QAbstractTableModel, QModelIndex, QTimer
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLabel,
                                QGroupBox, QHBoxLayout, QTableView, QAbstractItemView,
-                               QTextEdit, QSplitter, QHeaderView, QMessageBox)
+                               QTextEdit, QSplitter, QHeaderView, QMessageBox,
+                               QLineEdit, QComboBox, QFileDialog)
 
 from src.core.websocket_history import WebSocketHistory
 from src.core.logger_config import log
@@ -166,9 +168,29 @@ class WebSocketTab(QWidget):
         parent.addWidget(connections_group)
 
     def _setup_messages_section(self, parent):
-        """Configura a seção de lista de mensagens."""
+        """Configura a seção de lista de mensagens com filtros."""
         messages_group = QGroupBox("Mensagens")
         messages_layout = QVBoxLayout()
+
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(QLabel("Busca:"))
+        self.ws_search_input = QLineEdit()
+        self.ws_search_input.setPlaceholderText("Filtrar por texto ou hex...")
+        self.ws_search_input.textChanged.connect(self._refresh_ws_messages)
+        filter_row.addWidget(self.ws_search_input)
+
+        filter_row.addWidget(QLabel("Direção:"))
+        self.ws_direction_filter = QComboBox()
+        self.ws_direction_filter.addItems(["Todas", "Cliente → Servidor", "Servidor → Cliente"])
+        self.ws_direction_filter.currentIndexChanged.connect(self._refresh_ws_messages)
+        filter_row.addWidget(self.ws_direction_filter)
+
+        filter_row.addWidget(QLabel("Tipo:"))
+        self.ws_type_filter = QComboBox()
+        self.ws_type_filter.addItems(["Todos", "Texto", "Binário"])
+        self.ws_type_filter.currentIndexChanged.connect(self._refresh_ws_messages)
+        filter_row.addWidget(self.ws_type_filter)
+        messages_layout.addLayout(filter_row)
 
         # Tabela de mensagens
         self.messages_table = QTableView()
@@ -220,6 +242,11 @@ class WebSocketTab(QWidget):
         clear_button.clicked.connect(self._clear_websocket_history)
         buttons_layout.addWidget(clear_button)
 
+        # Botão de exportar conexão em JSON
+        export_button = QPushButton("Exportar Conexão (.json)")
+        export_button.clicked.connect(self._export_selected_connection)
+        buttons_layout.addWidget(export_button)
+
         # Botão de reenviar mensagem (desabilitado por padrão)
         self.resend_button = QPushButton("Reenviar Mensagem")
         self.resend_button.clicked.connect(self._resend_websocket_message)
@@ -259,7 +286,7 @@ class WebSocketTab(QWidget):
             self._refresh_ws_messages()
 
     def _refresh_ws_messages(self):
-        """Atualiza a lista de mensagens da conexão selecionada."""
+        """Atualiza a lista de mensagens da conexão selecionada aplicando filtros."""
         # Limpa conteúdo
         self.message_content_text.clear()
 
@@ -267,7 +294,14 @@ class WebSocketTab(QWidget):
             self.messages_model.update_data([])
             return
 
-        messages = self.websocket_history.get_messages(self.selected_ws_connection)
+        direction_map = {0: "all", 1: "client", 2: "server"}
+        type_map = {0: "all", 1: "text", 2: "binary"}
+        messages = self.websocket_history.filter_messages(
+            self.selected_ws_connection,
+            query=self.ws_search_input.text() if hasattr(self, "ws_search_input") else "",
+            direction=direction_map.get(self.ws_direction_filter.currentIndex(), "all") if hasattr(self, "ws_direction_filter") else "all",
+            msg_type=type_map.get(self.ws_type_filter.currentIndex(), "all") if hasattr(self, "ws_type_filter") else "all",
+        )
         self.messages_model.update_data(messages)
 
     def _on_message_selected(self, selected, deselected):
@@ -280,7 +314,7 @@ class WebSocketTab(QWidget):
             return
 
         row = indexes[0].row()
-        messages = self.websocket_history.get_messages(self.selected_ws_connection)
+        messages = self.messages_model.messages
 
         if row < len(messages):
             msg = messages[row]
@@ -328,6 +362,27 @@ class WebSocketTab(QWidget):
             self.message_content_text.clear()
 
             #QMessageBox.information(self, "Limpo", "Histórico de WebSocket limpo!")
+
+    def _export_selected_connection(self):
+        """Exporta a conexão WebSocket selecionada e suas mensagens em JSON."""
+        if not self.selected_ws_connection:
+            QMessageBox.information(self, "WebSocket", "Selecione uma conexão para exportar.")
+            return
+        payload = self.websocket_history.export_connection(self.selected_ws_connection)
+        if not payload:
+            QMessageBox.warning(self, "WebSocket", "Conexão não encontrada.")
+            return
+        filepath, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar Conexão WebSocket",
+            "websocket_connection.json",
+            "JSON (*.json);;Todos os arquivos (*)",
+        )
+        if not filepath:
+            return
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        QMessageBox.information(self, "WebSocket", f"Conexão exportada para:\n{filepath}")
 
     def _resend_websocket_message(self):
         """Reenvia uma mensagem WebSocket (funcionalidade futura)."""

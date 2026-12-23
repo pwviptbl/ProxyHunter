@@ -1631,5 +1631,132 @@ def policy_check(policy_file, project_path, routes_file, report_md, as_json, con
         sys.exit(1)
 
 
+@cli.group('api')
+def api_group():
+    """Importa especificações OpenAPI/Swagger/Postman e inspeciona endpoints GraphQL."""
+    pass
+
+
+@api_group.command('import')
+@click.argument('spec_file', type=click.Path(exists=True))
+@click.option('--base-url', default=None, help="Sobrescreve a URL base dos endpoints importados.")
+@click.option('--project', 'project_path', default=None, help="Salva os endpoints diretamente em um projeto SQLite (.pxh).")
+@click.option('--out', 'out_file', default=None, help="Salva as entradas importadas em um arquivo JSON.")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o resultado em JSON.")
+def api_import(spec_file, base_url, project_path, out_file, as_json):
+    """Importa OpenAPI 3, Swagger 2 ou Postman v2.1 para projeto .pxh ou JSON."""
+    from src.core.api_importer import load_api_spec_file
+    from src.core.project_store import ProjectStore
+
+    start_id = 1
+    if project_path and os.path.exists(project_path):
+        with ProjectStore(project_path) as store:
+            start_id = store.get_max_history_id() + 1
+
+    result = load_api_spec_file(spec_file, base_url=base_url, start_id=start_id)
+    entries = result["entries"]
+
+    if project_path:
+        with ProjectStore(project_path) as store:
+            store.save_history_bulk(entries)
+
+    if out_file:
+        parent = os.path.dirname(out_file)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        serializable = [
+            {**e, "timestamp": e["timestamp"].isoformat(timespec="seconds") if hasattr(e.get("timestamp"), "isoformat") else e.get("timestamp")}
+            for e in entries
+        ]
+        with open(out_file, "w", encoding="utf-8") as f:
+            json.dump(serializable, f, indent=2, ensure_ascii=False)
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "format": result["format"],
+                    "count": result["count"],
+                    "project": project_path,
+                    "out": out_file,
+                    "endpoints": [f"{e['method']} {e['url']}" for e in entries],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        click.echo(click.style(f"✓ {result['count']} endpoint(s) importado(s) ({result['format']}).", fg="green"))
+        if project_path:
+            click.echo(f"  Projeto: {project_path}")
+        if out_file:
+            click.echo(f"  JSON: {out_file}")
+
+
+@api_group.command('graphql-introspect')
+@click.argument('endpoint_url')
+@click.option('--header', multiple=True, help="Header no formato 'Chave: Valor' (pode repetir).")
+@click.option('--project', 'project_path', default=None, help="Salva as operações GraphQL em um projeto SQLite (.pxh).")
+@click.option('--out', 'out_file', default=None, help="Salva o schema e operações em JSON.")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o resultado em JSON.")
+def api_graphql_introspect(endpoint_url, header, project_path, out_file, as_json):
+    """Executa introspecção em um endpoint GraphQL e gera operações para o Site Map."""
+    from src.core.graphql_helper import build_graphql_entries, introspect_endpoint
+    from src.core.project_store import ProjectStore
+
+    headers = {}
+    for raw_h in header:
+        if ":" in raw_h:
+            hk, hv = raw_h.split(":", 1)
+            headers[hk.strip()] = hv.strip()
+
+    result = introspect_endpoint(endpoint_url, headers=headers)
+    if not result.get("ok"):
+        click.echo(click.style(f"✗ Falha na introspecção: {result.get('error')}", fg="red"), err=True)
+        sys.exit(1)
+
+    schema = result["schema"]
+    start_id = 1
+    if project_path and os.path.exists(project_path):
+        with ProjectStore(project_path) as store:
+            start_id = store.get_max_history_id() + 1
+
+    entries = build_graphql_entries(endpoint_url, schema, headers=headers, start_id=start_id)
+
+    if project_path:
+        with ProjectStore(project_path) as store:
+            store.save_history_bulk(entries)
+
+    if out_file:
+        parent = os.path.dirname(out_file)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(out_file, "w", encoding="utf-8") as f:
+            json.dump({"schema": schema, "operations_count": len(entries)}, f, indent=2, ensure_ascii=False)
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "ok": True,
+                    "queries": len(schema.get("queries") or []),
+                    "mutations": len(schema.get("mutations") or []),
+                    "entries_generated": len(entries),
+                    "schema": schema,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        click.echo(
+            click.style(
+                f"✓ Introspecção concluída: {len(schema.get('queries') or [])} query(ies), "
+                f"{len(schema.get('mutations') or [])} mutation(s).",
+                fg="green",
+            )
+        )
+
+
 if __name__ == "__main__":
     cli()

@@ -192,6 +192,11 @@ class ProxyGUI(QMainWindow):
         close_project_action = project_menu.addAction("Fechar Projeto")
         close_project_action.triggered.connect(self._close_project)
 
+        project_menu.addSeparator()
+
+        import_api_action = project_menu.addAction("Importar API (OpenAPI / Swagger / Postman)...")
+        import_api_action.triggered.connect(self._import_api_spec)
+
         # Menu de Relatório
         report_menu = self.menu_bar.addMenu("Relatório")
 
@@ -631,6 +636,47 @@ class ProxyGUI(QMainWindow):
     def _on_session_handler_updated(self, cfg: dict):
         self.session_handler.update_from_dict(cfg)
         log.info("Session Handler atualizado.")
+
+    def _import_api_spec(self):
+        from src.core.api_importer import load_api_spec_file
+
+        filepath, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importar Especificação de API",
+            "",
+            "API Specs (*.json *.yaml *.yml);;Todos os arquivos (*)",
+        )
+        if not filepath:
+            return
+        try:
+            result = load_api_spec_file(filepath, start_id=self.history.current_id + 1)
+        except Exception as e:
+            QMessageBox.critical(self, "Importar API", f"Erro ao importar especificação:\n{e}")
+            return
+
+        for entry in result["entries"]:
+            self.history.add_raw_request(
+                method=entry["method"],
+                url=entry["url"],
+                host=entry["host"],
+                path=entry["path"],
+                status=entry["status"],
+                request_headers=entry["request_headers"],
+                request_body=entry["request_body"],
+                response_headers=entry["response_headers"],
+                response_body=entry["response_body"],
+                vulnerabilities=entry["vulnerabilities"],
+                elapsed_ms=entry["elapsed_ms"],
+            )
+
+        self.history_tab.refresh_data()
+        if hasattr(self, "sitemap_tab"):
+            self.sitemap_tab.refresh_sitemap()
+        QMessageBox.information(
+            self,
+            "Importar API",
+            f"{result['count']} endpoint(s) importado(s) do formato '{result['format']}'.",
+        )
 
     # --- Processamento de Eventos da UI ---
     def _process_ui_queue(self):
