@@ -18,8 +18,12 @@ class LfiModule(IScanModule):
 
     PAYLOADS = [
         "../../../../etc/passwd",
+        "../../../../../../etc/passwd",
+        "../../../../../../../../etc/passwd",
+        "/etc/passwd",
         "..%2f..%2f..%2f..%2fetc%2fpasswd",
         "../../../../windows/win.ini",
+        "../../../../../../../../windows/win.ini",
     ]
 
     INDICATORS = [

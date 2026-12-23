@@ -3,6 +3,7 @@ Módulo de Scanner Ativo de Vulnerabilidades
 Este módulo testa ativamente os endpoints em busca de vulnerabilidades,
 enviando payloads específicos e analisando as respostas.
 """
+import html
 import threading
 import requests
 import os
@@ -181,8 +182,8 @@ class ActiveScanner:
     def _should_skip_param(self, name: str) -> bool:
         return should_skip_param(name, self.CONTROL_PARAMETER_NAMES)
 
-    def _is_likely_path_param(self, name: str) -> bool:
-        return is_likely_path_param(name)
+    def _is_likely_path_param(self, name: str, value: str = "") -> bool:
+        return is_likely_path_param(name, value)
 
     def _sanitize_headers(self, headers: Dict[str, str]) -> Dict[str, str]:
         return sanitize_headers(headers)
@@ -594,6 +595,8 @@ class ActiveScanner:
                             'source': 'Active',
                             'url': base_request['url'],
                             'method': base_request['method'],
+                            'parameter': point['name'],
+                            'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                             'description': f"Possível SQL Injection detectado no parâmetro '{point['name']}' com o payload '{payload}'.",
                             'evidence': f"Payload: {payload} | Match: {re.search(pattern, response.text, re.IGNORECASE).group(0)}",
                         }
@@ -604,28 +607,48 @@ class ActiveScanner:
                 log.error(f"Erro no teste de SQLi para {base_request['url']}: {e}")
         return vulnerabilities
 
+    def _normalize_reflected_body(self, body: str, probe_value: str) -> str:
+        normalized = body or ""
+        probe = str(probe_value or "")
+        if not probe:
+            return normalized
+        marker = "__PXH_PROBE__"
+        seen = set()
+        for candidate in (html.escape(probe, quote=True), html.escape(probe, quote=False), probe):
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                normalized = normalized.replace(candidate, marker)
+        return normalized
+
     def _check_boolean_sqli(self, base_request: Dict, point: Dict) -> List[Dict]:
         vulnerabilities = []
         try:
-            original_response = self._send_modified_request(base_request, point, point['value'], context_tag="sqli-bool:base")
-            original_len = len(original_response.text)
+            original_value = point['value']
+            original_response = self._send_modified_request(base_request, point, original_value, context_tag="sqli-bool:base")
+            original_norm = self._normalize_reflected_body(original_response.text or "", original_value)
+            original_len = len(original_norm)
             # Comenta o restante para evitar quebra por sintaxe a jusante
             true_payload = "' AND '1'='1'-- "
             true_response = self._send_modified_request(base_request, point, true_payload, context_tag="sqli-bool:true")
-            true_len = len(true_response.text)
+            true_norm = self._normalize_reflected_body(true_response.text or "", true_payload)
+            true_len = len(true_norm)
             false_payload = "' AND '1'='2'-- "
             false_response = self._send_modified_request(base_request, point, false_payload, context_tag="sqli-bool:false")
-            false_len = len(false_response.text)
+            false_norm = self._normalize_reflected_body(false_response.text or "", false_payload)
+            false_len = len(false_norm)
             true_diff = abs(original_len - true_len)
             false_diff = abs(original_len - false_len)
+            true_false_diff = abs(true_len - false_len)
             threshold = max(100, original_len * 0.1)
-            if true_diff < threshold and false_diff > threshold:
+            if true_diff < threshold and false_diff > threshold and true_false_diff > threshold:
                 vuln = {
                     'type': 'SQL Injection (Boolean-Based)',
                     'severity': 'High',
                     'source': 'Active',
                     'url': base_request['url'],
                     'method': base_request['method'],
+                    'parameter': point['name'],
+                    'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                     'description': f"SQL Injection Boolean-Based detectado no parâmetro '{point['name']}'. "
                                    f"Respostas TRUE e FALSE diferem significativamente.",
                     'evidence': f"Payloads: TRUE='{true_payload}' FALSE='{false_payload}' | Original: {original_len} bytes, TRUE: {true_len} bytes, FALSE: {false_len} bytes",
@@ -661,6 +684,8 @@ class ActiveScanner:
                             'source': 'Active',
                             'url': base_request['url'],
                             'method': base_request['method'],
+                            'parameter': point['name'],
+                            'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                             'description': f"SQL Injection Time-Based detectado no parâmetro '{point['name']}'. "
                                            f"Possível banco de dados: {db_type}",
                             'evidence': f"Payload: {payload} | Delay: {delay_time - normal_time:.2f}s",
@@ -757,19 +782,31 @@ class ActiveScanner:
             ("| whoami //", "Unix/Linux", False),
         ]
         
-        # Padrões que indicam sucesso da injeção de comando
+        # Padrões específicos que indicam saída real de execução de comando
         success_patterns = [
-            r"uid=\d+",
-            r"gid=\d+",
-            r"root|daemon|www-data|nobody",
-            r"Linux|GNU",
-            r"Windows|Microsoft",
+            r"uid=\d+\([^)]+\)",
+            r"gid=\d+\([^)]+\)",
+            r"root:x:0:0:",
+            r"Linux\s+\S+\s+\d+\.\d+",
             r"\[boot loader\]",
             r"for 16-bit app support",
-            r"Directory of",
+            r"Directory of\s+[A-Z]:\\",
             r"Volume Serial Number",
         ]
-        
+
+        baseline_text = ""
+        try:
+            method = base_request.get('method')
+            url = base_request.get('url')
+            headers = self._sanitize_headers(base_request.get('headers', {}))
+            body = base_request.get('body', '')
+            data = body if not isinstance(body, str) else body.encode('utf-8')
+            baseline_response = self._send_request(method, url, headers=headers, data=data, timeout=10)
+            baseline_text = baseline_response.text or ""
+        except Exception as e:
+            log.debug(f"Falha ao obter baseline para Command Injection em {base_request.get('url')}: {e}")
+
+        location = 'QUERY' if point.get('type') == 'url' else 'BODY'
         try:
             for payload, os_type, is_time_based in cmd_payloads:
                 try:
@@ -786,6 +823,8 @@ class ActiveScanner:
                                 'source': 'Active',
                                 'url': base_request['url'],
                                 'method': base_request['method'],
+                                'parameter': point['name'],
+                                'location': location,
                                 'description': f"Command Injection detectado no parâmetro '{point['name']}'. "
                                                f"Sistema operacional: {os_type}",
                                 'evidence': f"Payload: {payload} | Delay: {delay:.2f}s",
@@ -795,17 +834,26 @@ class ActiveScanner:
                             return vulnerabilities
                     else:
                         response = self._send_modified_request(base_request, point, payload, context_tag=f"cmdinj-output:{os_type}")
+                        sanitized_body = response.text or ""
+                        for reflected in (html.escape(payload, quote=True), html.escape(payload, quote=False), payload):
+                            if reflected:
+                                sanitized_body = sanitized_body.replace(reflected, "")
                         for pattern in success_patterns:
-                            if re.search(pattern, response.text, re.IGNORECASE):
+                            if baseline_text and re.search(pattern, baseline_text, re.IGNORECASE):
+                                continue
+                            match = re.search(pattern, sanitized_body, re.IGNORECASE)
+                            if match:
                                 vuln = {
                                     'type': 'Command Injection',
                                     'severity': 'Critical',
                                     'source': 'Active',
                                     'url': base_request['url'],
                                     'method': base_request['method'],
+                                    'parameter': point['name'],
+                                    'location': location,
                                     'description': f"Command Injection detectado no parâmetro '{point['name']}'. "
                                                    f"Sistema operacional: {os_type}",
-                                    'evidence': f"Payload: {payload} | Match: {re.search(pattern, response.text, re.IGNORECASE).group(0)[:200]}",
+                                    'evidence': f"Payload: {payload} | Match: {match.group(0)[:200]}",
                                 }
                                 vulnerabilities.append(vuln)
                                 log.critical(f"Command Injection detectado em {base_request['url']} no parâmetro {point['name']}")
@@ -940,6 +988,8 @@ class ActiveScanner:
                             'source': 'Active',
                             'url': base_request['url'],
                             'method': base_request['method'],
+                            'parameter': point['name'],
+                            'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                             'description': f"Payload de XSS refletido no parâmetro '{point['name']}'.",
                             'evidence': xss_payload[:200],  # Limita o tamanho da evidência
                         }
@@ -958,7 +1008,7 @@ class ActiveScanner:
 
     def _check_path_traversal(self, base_request: Dict, point: Dict) -> List[Dict]:
         vulnerabilities = []
-        if not self._is_likely_path_param(point.get('name', '')):
+        if not self._is_likely_path_param(point.get('name', ''), point.get('value', '')):
             return vulnerabilities
 
         # Payloads for Path Traversal - Expandido com múltiplas variações
@@ -1086,6 +1136,8 @@ class ActiveScanner:
                         'source': 'Active',
                         'url': base_request['url'],
                         'method': base_request['method'],
+                        'parameter': point['name'],
+                        'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                         'description': f"Path Traversal vulnerability detected in parameter '{point['name']}'.",
                         'evidence': f"Payload '{payload}' successfully retrieved a sensitive file. Found evidence: '{evidence_string}'",
                     }
@@ -1136,6 +1188,8 @@ class ActiveScanner:
                         'source': 'Active',
                         'url': base_request['url'],
                         'method': base_request['method'],
+                        'parameter': point['name'],
+                        'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                         'description': f"Bypass de autenticação com SQL Injection bem-sucedido no parâmetro '{point['name']}'.",
                         'evidence': f"Payload '{login_payload}' resultou em um redirecionamento (Status: {payload_response.status_code}), enquanto um usuário inválido não redirecionou (Status: {original_response.status_code}).",
                     }
@@ -1155,6 +1209,8 @@ class ActiveScanner:
                         'source': 'Active',
                         'url': base_request['url'],
                         'method': base_request['method'],
+                        'parameter': point['name'],
+                        'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                         'description': f"Bypass de autenticação com SQL Injection bem-sucedido no parâmetro '{point['name']}'.",
                         'evidence': f"Payload '{login_payload}' resultou em uma resposta com tamanho significativamente diferente da página de login inválido (Original: {original_len} bytes, Payload: {payload_len} bytes).",
                     }
@@ -1232,7 +1288,7 @@ class ActiveScanner:
             if module_vulnerabilities:
                 vulnerabilities.extend(module_vulnerabilities)
 
-            unique_vulns = [dict(t) for t in {tuple(d.items()) for d in vulnerabilities}]
+            unique_vulns = self._deduplicate_vulnerabilities(vulnerabilities)
             self._emit_log(f"--- SCANNER DEBUG: Total de vulnerabilidades únicas encontradas: {len(unique_vulns)}")
 
             if unique_vulns:
@@ -1243,3 +1299,51 @@ class ActiveScanner:
             return unique_vulns
         finally:
             self._current_scan_label = previous_scan_label
+
+    def _deduplicate_vulnerabilities(self, vulnerabilities: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        severity_rank = {
+            'critical': 5,
+            'high': 4,
+            'medium': 3,
+            'low': 2,
+            'info': 1,
+        }
+        family_aliases = {
+            'cross-site scripting (xss)': 'xss',
+            'cross-site scripting (reflected)': 'xss',
+            'path traversal': 'lfi',
+            'local file inclusion (lfi)': 'lfi',
+        }
+
+        exact_seen = set()
+        deduped_exact: List[Dict[str, Any]] = []
+        for vuln in vulnerabilities:
+            exact_key = json.dumps(vuln, sort_keys=True, default=str)
+            if exact_key not in exact_seen:
+                exact_seen.add(exact_key)
+                deduped_exact.append(vuln)
+
+        by_family: Dict[tuple, int] = {}
+        result: List[Dict[str, Any]] = []
+        for vuln in deduped_exact:
+            vtype = str(vuln.get('type', '')).strip().lower()
+            family = family_aliases.get(vtype)
+            if not family:
+                result.append(vuln)
+                continue
+            key = (
+                vuln.get('url', ''),
+                vuln.get('method', ''),
+                vuln.get('parameter', ''),
+                family,
+            )
+            rank = severity_rank.get(str(vuln.get('severity', '')).strip().lower(), 0)
+            if key not in by_family:
+                by_family[key] = len(result)
+                result.append(vuln)
+            else:
+                idx = by_family[key]
+                existing_rank = severity_rank.get(str(result[idx].get('severity', '')).strip().lower(), 0)
+                if rank > existing_rank:
+                    result[idx] = vuln
+        return result

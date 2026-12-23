@@ -101,12 +101,28 @@ def should_skip_param(name: str, control_names: Optional[Iterable[str]] = None) 
     return any(fragment in lower for fragment in SKIP_PARAM_FRAGMENTS)
 
 
-def is_likely_path_param(name: str) -> bool:
-    """Heurística para identificar nomes de parâmetros associados a caminhos/arquivos."""
+FILE_VALUE_EXTENSIONS = (
+    ".txt", ".html", ".htm", ".php", ".pdf", ".log", ".ini", ".conf", ".cfg",
+    ".xml", ".json", ".csv", ".yml", ".yaml", ".jpg", ".jpeg", ".png", ".svg", ".md",
+)
+
+
+def is_likely_path_param(name: str, value: str = "") -> bool:
+    """Heurística para identificar parâmetros associados a caminhos ou nomes de arquivos."""
     if not name:
         return False
     lower = name.lower()
-    return any(keyword in lower for keyword in PATH_PARAM_KEYWORDS)
+    if any(keyword in lower for keyword in PATH_PARAM_KEYWORDS):
+        return True
+    val = str(value or "").strip().lower()
+    if val:
+        if any(val.endswith(ext) for ext in FILE_VALUE_EXTENSIONS):
+            return True
+        if "/" in val or "\\" in val:
+            return True
+    if lower == "name" and val and "." in val:
+        return True
+    return False
 
 
 def sanitize_headers(headers: Optional[Dict[str, str]]) -> Dict[str, str]:

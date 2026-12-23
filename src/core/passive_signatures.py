@@ -214,7 +214,7 @@ PATH_TRAVERSAL_PATTERNS = [
 
 SENSITIVE_INFO_PATTERNS = [
     # Passwords and keys
-    (r'(?i)(password|passwd|pwd)\s*[:=]\s*["\']?([^"\'\s]{3,})', 'Senha em texto claro'),
+    (r'(?i)(password|passwd|pwd)\s*[:=]\s*["\']?([^"\'\s<>]{3,})', 'Senha em texto claro'),
     (r'(?i)api[_-]?key\s*[:=]\s*["\']?([a-zA-Z0-9_\-]{10,})', 'API Key exposta'),
     (r'(?i)secret[_-]?key\s*[:=]\s*["\']?([a-zA-Z0-9_\-]{10,})', 'Secret Key exposta'),
     (r'(?i)access[_-]?key\s*[:=]\s*["\']?([a-zA-Z0-9_\-]{10,})', 'Access Key exposta'),

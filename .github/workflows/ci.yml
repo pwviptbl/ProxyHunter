@@ -25,6 +25,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r config/requirements.txt
+          pip install -r vulnerable_app/requirements.txt
 
       - name: Validate shell scripts
         run: bash -n ProxyHunter-CLI.sh ProxyHunter-GUI.sh

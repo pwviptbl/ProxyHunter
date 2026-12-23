@@ -1,3 +1,4 @@
+import html
 import time
 import re
 from typing import List, Any, Dict
@@ -150,12 +151,15 @@ class SqlInjectionModule(IScanModule):
         ]
 
     def _check_boolean_based(self, session, request_node, injection_point, payload_pairs):
+        original_value = str(injection_point.get('original_value', ''))
         try:
-            base_request = rebuild_attack_request(request_node, injection_point, str(injection_point.get('original_value', '')))
+            base_request = rebuild_attack_request(request_node, injection_point, original_value)
             base_response = session.send(base_request, timeout=session.timeout, allow_redirects=False)
             base_body = base_response.text or ""
         except requests.exceptions.RequestException:
             return None
+
+        base_norm = self._normalize_body(base_body, original_value)
 
         for true_payload, false_payload in payload_pairs:
             try:
@@ -166,18 +170,29 @@ class SqlInjectionModule(IScanModule):
             except requests.exceptions.RequestException:
                 continue
 
-            base_len = len(base_body)
-            true_len = len(true_response.text or "")
-            false_len = len(false_response.text or "")
+            true_norm = self._normalize_body(true_response.text or "", true_payload)
+            false_norm = self._normalize_body(false_response.text or "", false_payload)
+
+            base_len = len(base_norm)
+            true_len = len(true_norm)
+            false_len = len(false_norm)
             true_delta = abs(base_len - true_len)
             false_delta = abs(base_len - false_len)
+            true_false_delta = abs(true_len - false_len)
             threshold = max(30, int(max(base_len, 1) * 0.08))
 
-            true_like_base = true_response.status_code == base_response.status_code and true_delta <= threshold
+            true_like_base = (
+                true_response.status_code == base_response.status_code
+                and true_delta <= threshold
+                and self._body_similarity(base_norm, true_norm) >= 0.90
+            )
             false_different = (
-                false_response.status_code != base_response.status_code
-                or false_delta > threshold
-                or self._body_similarity(base_body, false_response.text or "") < 0.85
+                false_response.status_code != true_response.status_code
+                or (false_delta > threshold and true_false_delta > threshold)
+                or (
+                    self._body_similarity(base_norm, false_norm) < 0.85
+                    and self._body_similarity(true_norm, false_norm) < 0.85
+                )
             )
 
             if true_like_base and false_different:
@@ -193,12 +208,30 @@ class SqlInjectionModule(IScanModule):
                         f"Payload TRUE: {true_payload} | Payload FALSE: {false_payload} | "
                         f"Status base/true/false: {base_response.status_code}/"
                         f"{true_response.status_code}/{false_response.status_code} | "
-                        f"Tamanho base/true/false: {base_len}/{true_len}/{false_len}"
+                        f"Tamanho normalizado base/true/false: {base_len}/{true_len}/{false_len}"
                     ),
                     request_node_id=request_node['id'],
                     injection_point_id=injection_point['id']
                 )
         return None
+
+    def _normalize_body(self, body: str, probe_value: str) -> str:
+        normalized = body or ""
+        probe = str(probe_value or "")
+        if not probe:
+            return normalized
+        marker = "__PXH_PROBE__"
+        candidates = [
+            html.escape(probe, quote=True),
+            html.escape(probe, quote=False),
+            probe,
+        ]
+        seen = set()
+        for candidate in candidates:
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                normalized = normalized.replace(candidate, marker)
+        return normalized
 
     def _body_similarity(self, left: str, right: str) -> float:
         if left == right:
