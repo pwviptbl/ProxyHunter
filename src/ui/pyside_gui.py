@@ -48,6 +48,7 @@ from src.ui.tabs.technologies_tab import TechnologiesTab
 from src.ui.tabs.browser_automation_tab import BrowserAutomationTab
 from src.ui.tabs.sitemap_tab import SiteMapTab
 from src.ui.tabs.session_tab import SessionTab
+from src.ui.tabs.rbac_tab import RbacTab
 
 from src.ui.dialogs.ai_config_dialog import AIConfigDialog
 from src.ui.dialogs.generate_report_dialog import GenerateReportDialog
@@ -282,6 +283,11 @@ class ProxyGUI(QMainWindow):
         # Cria e adiciona a aba de comparador
         self.comparator_tab = ComparatorTab()
         add_tab(self.comparator_tab, "Comparador")
+
+        # Cria e adiciona a aba de validação de política RBAC
+        self.rbac_tab = RbacTab(self.history, self.rate_limiter)
+        self.rbac_tab.compare_pair_requested.connect(self.compare_request_pair)
+        add_tab(self.rbac_tab, "Política RBAC")
         
         # Cria e adiciona a aba do Cookie Jar
         self.cookie_jar_tab = CookieJarTab(self.cookie_manager)
@@ -786,6 +792,13 @@ class ProxyGUI(QMainWindow):
         """Define a segunda requisição para comparação."""
         log.info(f"Definindo requisição {entry['id']} como Requisição 2 no Comparador.")
         self.comparator_tab.set_comparator_request_2(entry)
+        self._show_tab(self.comparator_tab)
+
+    def compare_request_pair(self, entry1: dict, entry2: dict):
+        """Carrega duas requisições diretamente no Comparador e executa o diff."""
+        self.comparator_tab.set_comparator_request_1(entry1)
+        self.comparator_tab.set_comparator_request_2(entry2)
+        self.comparator_tab.compare_requests()
         self._show_tab(self.comparator_tab)
 
     # --- Lógica do Menu de Relatório ---

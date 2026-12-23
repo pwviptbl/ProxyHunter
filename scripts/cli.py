@@ -1547,5 +1547,89 @@ def ratelimit_set(config_file, rps, concurrency, host):
         sys.exit(1)
 
 
+@cli.group('policy')
+def policy_group():
+    """Verificação declarativa de políticas de controle de acesso (RBAC Compliance)."""
+    pass
+
+
+@policy_group.command('check')
+@click.option('--policy-file', required=True, type=click.Path(exists=True), help="JSON com perfis (baseline_profile, restricted_profiles) e rotas opcionais.")
+@click.option('--project', 'project_path', default=None, type=click.Path(exists=True), help="Carrega rotas de um projeto SQLite (.pxh).")
+@click.option('--routes-file', default=None, type=click.Path(exists=True), help="Carrega rotas de um JSON de histórico ou campanha.")
+@click.option('--report-md', default=None, help="Salva o relatório Markdown no caminho informado.")
+@click.option('--json', 'as_json', is_flag=True, help="Exibe o resultado em JSON.")
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json para carregar rate-limit.")
+def policy_check(policy_file, project_path, routes_file, report_md, as_json, config_file):
+    """Valida restrições RBAC entre perfil autorizado e perfis restritos (exit 1 se houver FAIL)."""
+    from src.core.project_store import ProjectStore
+    from src.core.rate_limiter import HostRateLimiter
+    from src.core.rbac_policy import (
+        AccessProfile,
+        RbacPolicyVerifier,
+        format_rbac_report_markdown,
+        load_policy_file,
+    )
+
+    policy = load_policy_file(policy_file)
+    baseline_raw = policy.get("baseline_profile")
+    restricted_raw = policy.get("restricted_profiles") or []
+    if not isinstance(baseline_raw, dict) or not restricted_raw:
+        click.echo(click.style("✗ Política deve definir 'baseline_profile' e 'restricted_profiles'.", fg="red"), err=True)
+        sys.exit(1)
+
+    baseline = AccessProfile.from_dict(baseline_raw)
+    restricted = [AccessProfile.from_dict(p) for p in restricted_raw]
+
+    routes = list(policy.get("routes") or [])
+    if project_path:
+        with ProjectStore(project_path) as store:
+            routes.extend(store.list_history())
+    if routes_file:
+        with open(routes_file, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        if isinstance(payload, list):
+            routes.extend(payload)
+        elif isinstance(payload, dict) and isinstance(payload.get("routes"), list):
+            routes.extend(payload["routes"])
+        elif isinstance(payload, dict) and isinstance(payload.get("history"), list):
+            routes.extend(payload["history"])
+
+    if not routes:
+        click.echo(click.style("✗ Nenhuma rota informada para verificação.", fg="red"), err=True)
+        sys.exit(1)
+
+    rate_limiter = None
+    if config_file:
+        cfg = InterceptConfig(config_file)
+        rate_limiter = HostRateLimiter.from_dict(cfg.get_rate_limit_config())
+
+    threshold = float(policy.get("similarity_threshold", 0.85))
+    verifier = RbacPolicyVerifier(similarity_threshold=threshold, rate_limiter=rate_limiter)
+    report = verifier.verify_routes(routes, baseline, restricted)
+
+    if report_md:
+        parent = os.path.dirname(report_md)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(report_md, "w", encoding="utf-8") as f:
+            f.write(format_rbac_report_markdown(report))
+
+    if as_json:
+        lightweight = {
+            "summary": report["summary"],
+            "results": [
+                {k: v for k, v in item.items() if k not in ("baseline_entry", "tested_entry")}
+                for item in report["results"]
+            ],
+        }
+        click.echo(json.dumps(lightweight, indent=2, ensure_ascii=False))
+    else:
+        click.echo(format_rbac_report_markdown(report))
+
+    if report["summary"].get("fail", 0) > 0:
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     cli()
