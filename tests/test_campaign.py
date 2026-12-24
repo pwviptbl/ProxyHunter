@@ -1,7 +1,6 @@
 import unittest
 
 from src.core.campaign import (
-    adapt_ecidade_window_cookie,
     build_campaign,
     has_testable_surface,
     is_static_resource,
@@ -54,50 +53,37 @@ class CampaignTest(unittest.TestCase):
 
     def test_parse_raw_http_headers(self):
         raw = (
-            "GET /e-cidade/w/2/menu.php HTTP/1.1\r\n"
+            "GET /api/menu HTTP/1.1\r\n"
             "Host: alvo.local\r\n"
-            "Cookie: PHPSESSID=abc; ECIDADEWINDOW2=win2\r\n"
+            "Cookie: SESSION=abc; theme=dark\r\n"
             "X-Test: value\r\n"
         )
         parsed = parse_raw_http_headers(raw)
 
         self.assertEqual(parsed["Host"], "alvo.local")
-        self.assertEqual(parsed["Cookie"], "PHPSESSID=abc; ECIDADEWINDOW2=win2")
+        self.assertEqual(parsed["Cookie"], "SESSION=abc; theme=dark")
         self.assertEqual(parsed["X-Test"], "value")
 
-    def test_adapt_ecidade_window_cookie_and_update_campaign_auth(self):
-        adapted = adapt_ecidade_window_cookie(
-            "PHPSESSID=novo; ECIDADEWINDOW5=token5",
-            "https://alvo.local/e-cidade/w/2/rotina.php?a=1",
-        )
-        self.assertIn("PHPSESSID=novo", adapted)
-        self.assertIn("ECIDADEWINDOW2=token5", adapted)
-        self.assertNotIn("ECIDADEWINDOW5", adapted)
-
+    def test_update_campaign_auth_replaces_cookie_header_and_adds_auth(self):
         campaign = build_campaign(
             [
                 {
                     "id": 10,
                     "method": "GET",
-                    "url": "https://alvo.local/e-cidade/w/3/rotina.php?a=1",
-                    "request_headers": {"Cookie": "PHPSESSID=antigo"},
+                    "url": "https://alvo.local/api/profile?id=1",
+                    "request_headers": {"Cookie": "SESSION=antigo"},
                 }
             ],
-            name="ecidade",
+            name="generic-app",
         )
 
         updated = update_campaign_auth(
             campaign,
             update_headers={"Authorization": "Bearer tok"},
-            cookie_header="PHPSESSID=novo; ECIDADEWINDOW9=xyz",
-            adapt_ecidade_window=True,
+            cookie_header="SESSION=novo",
         )
 
         self.assertEqual(updated, 1)
         headers = campaign["routes"][0]["request_headers"]
         self.assertEqual(headers["Authorization"], "Bearer tok")
-        self.assertIn("ECIDADEWINDOW3=xyz", headers["Cookie"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(headers["Cookie"], "SESSION=novo")

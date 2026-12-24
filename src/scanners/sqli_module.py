@@ -49,7 +49,7 @@ class SqlInjectionModule(IScanModule):
         original_value = str(injection_point.get('original_value', ''))
         is_numeric = self._is_numeric(original_value)
 
-        # Error-based payloads. Numeric payloads matter for legacy e-Cidade SQL
+        # Error-based payloads. Numeric payloads matter for legacy SQL
         # such as "campo = {$valor}" where quotes are not present in SQL.
         error_payloads = [
             "'",

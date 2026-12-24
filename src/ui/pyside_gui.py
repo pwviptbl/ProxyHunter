@@ -42,11 +42,9 @@ from src.ui.tabs.comparator_tab import ComparatorTab
 from src.ui.tabs.cookie_jar_tab import CookieJarTab
 from src.ui.tabs.scanner_tab import ScannerTab
 from src.ui.tabs.dast_tab import DastTab
-from src.ui.tabs.campaign_tab import CampaignTab
 from src.ui.tabs.spider_tab import SpiderTab
 from src.ui.tabs.websocket_tab import WebSocketTab
 from src.ui.tabs.technologies_tab import TechnologiesTab
-from src.ui.tabs.browser_automation_tab import BrowserAutomationTab
 from src.ui.tabs.sitemap_tab import SiteMapTab
 from src.ui.tabs.session_tab import SessionTab
 from src.ui.tabs.rbac_tab import RbacTab
@@ -324,14 +322,6 @@ class ProxyGUI(QMainWindow):
         self.dast_tab = DastTab(self.history, self.config, self.rate_limiter, self.session_handler)
         add_tab(self.dast_tab, "DAST")
 
-        # Cria e adiciona a aba de campanhas
-        self.campaign_tab = CampaignTab(self.history, self.active_scanner)
-        add_tab(self.campaign_tab, "Campanhas")
-
-        # Cria e adiciona a aba de automacao de cadastro
-        self.browser_automation_tab = BrowserAutomationTab(self.browser_manager)
-        add_tab(self.browser_automation_tab, "Automacao")
-        
         # Cria e adiciona a aba do Spider/Crawler
         self.spider_tab = SpiderTab(self.spider, self.config)
         add_tab(self.spider_tab, "Spider")
@@ -506,8 +496,6 @@ class ProxyGUI(QMainWindow):
             self.stop_proxy()
         if hasattr(self, 'scanner_tab'):
             self.scanner_tab.stop_active_scan()
-        if hasattr(self, 'campaign_tab'):
-            self.campaign_tab.stop_scan()
         if hasattr(self, 'browser_manager'):
             self.browser_manager.close()
         if self.project_store is not None:
@@ -773,28 +761,10 @@ class ProxyGUI(QMainWindow):
         """Recebe o sinal e atualiza a UI na thread principal."""
         msg_type = message.get("type")
         data = message.get("data")
-        if (
-            isinstance(msg_type, str)
-            and (
-                msg_type.startswith("automation_")
-                or msg_type in (
-                    "browser_launch_ready",
-                    "browser_launch_error",
-                    "browser_closed",
-                    "browser_navigation_ready",
-                    "browser_navigation_error",
-                )
-            )
-            and hasattr(self, 'browser_automation_tab')
-        ):
-            self.browser_automation_tab.handle_ui_update(message)
-
         if msg_type == "new_history_entry":
             # Adiciona ao histórico thread-safely na thread principal
             self.history_tab.add_history_entry(data)
             self._sitemap_dirty = True
-            if hasattr(self, 'campaign_tab'):
-                self.campaign_tab.add_captured_entry(data)
             # Atualiza a lista de vulnerabilidades se houver vulnerabilidades detectadas (passivas)
             if data.get('vulnerabilities'):
                 self.scanner_tab.refresh_vulnerabilities()

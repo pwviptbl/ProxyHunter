@@ -52,17 +52,12 @@ Aplicação com interface gráfica (PySide6) organizada em abas, e uma CLI para 
 - Descoberta automática de URLs/endpoints, formulários/campos e parâmetros.
 - Integração com histórico e exportação (rotas/sitemap).
 
-### Automação de cadastro
-
-- Aba de automação para preencher um input em lote com valores de um arquivo e clicar em um botão real no browser.
-- Os seletores aceitam CSS completo, incluindo `#id`, `.class` e expressões como `input[name='nome']` ou `.btn-cadastrar`.
-
 ### Projetos (.pxh), Site Map e Relatórios
 
 - Workspaces persistentes em SQLite (`.pxh`, modo WAL) sem limite de 1.000 itens, com escopo, tecnologias e anotações.
 - Site Map hierárquico em árvore (aba `Site Map` na GUI e `project sitemap` na CLI).
 - Exportação de achados em **SARIF 2.1.0** (`project export-sarif`, `dast --sarif` e menu `Projeto → Exportar SARIF 2.1.0...`).
-- Plugins passivos externos (`plugins/` + `plugins list`).
+- Plugins passivos externos (`plugins/` + `check plugins`), com exemplo pronto em [examples/plugins/debug_header_plugin.py](examples/plugins/debug_header_plugin.py).
 
 ### DAST Unificado (GUI e CLI)
 
@@ -84,35 +79,10 @@ Aplicação com interface gráfica (PySide6) organizada em abas, e uma CLI para 
 
 ### CLI e automação com IA
 
-- CLI para executar headless, crawl (HTTP ou Playwright), exportar histórico/spider, rodar scans, pipeline `dast` e gerar relatório em Markdown/SARIF.
+- CLI enxuta com **7 comandos principais** (`dast`, `scan`, `proxy`, `project`, `config`, `check`, `agent`) para executar headless, rodar scans/DAST, gerenciar projetos `.pxh`, validar RBAC e gerar relatórios Markdown/SARIF/JUnit.
 - Agente autônomo (Playwright + LLM: Gemini/OpenAI/Ollama) para navegação e preenchimento de formulários.
-- Campanhas de rotas capturadas: navegação manual pelo proxy, filtro de ruído estático, deduplicação e scan em lote das requests testáveis.
 
 Detalhes por aba: ver `docs/funcionalidades.md`.
-
-### Campanhas para sistemas legados
-
-Para aplicações com frames e menus antigos, como e-Cidade, o fluxo recomendado é
-capturar a navegação manual e depois rodar o scanner somente no que tem
-superfície de teste:
-
-Na GUI, use a aba `Campanhas` para iniciar/finalizar captura, revisar a lista,
-importar/exportar campanhas e executar scan selecionado ou em lote.
-
-```bash
-./.venv/bin/python scripts/cli.py campaign capture https://alvo.local/e-cidade \
-  --scope alvo.local \
-  --out logs/ecidade-campaign.json
-
-./.venv/bin/python scripts/cli.py campaign scan \
-  --file logs/ecidade-campaign.json \
-  --history-out logs/ecidade-campaign-history.json \
-  --report reports/ecidade-campaign.md
-```
-
-Por padrão, a campanha mantém `GET` com parâmetro e `POST`/`PUT`/`PATCH`/`DELETE`
-com query ou corpo testável, ignorando recursos estáticos como JS, CSS, imagens,
-fontes e PDFs. Veja `docs/CAMPANHAS.md`.
 
 ### Laboratório QA Local (Testes E2E Defensivos)
 
@@ -367,9 +337,9 @@ Por padrão, o proxy escuta na porta 9507, mas você pode configurar qualquer po
 
 > 💡 **Dica**: Ao alterar a porta, lembre-se de atualizar também as configurações do seu navegador para usar a nova porta.
 
-### 3.X. CLI Enxuta (8 Comandos Principais)
+### 3.X. CLI Enxuta (7 Comandos Principais)
 
-A CLI foi organizada em **8 comandos principais** no `--help` para facilitar o uso no dia a dia:
+A CLI foi organizada em **7 comandos principais** no `--help` para facilitar o uso no dia a dia:
 
 ```bash
 chmod +x ProxyHunter-CLI.sh
@@ -378,10 +348,9 @@ chmod +x ProxyHunter-CLI.sh
 
 | Comando | Subcomandos / Uso | O que faz |
 |---|---|---|
-| `dast` | `dast <URL> [--browser] [--api-spec ...] [--fail-on High]` | Pipeline DAST completo (discovery → passivo → ativo → `.pxh`/MD/SARIF) |
+| `dast` | `dast <URL> [--browser] [--api-spec ...] [--fail-on High]` | Pipeline DAST completo (discovery → passivo → postura → ativo → `.pxh`/MD/SARIF/JUnit) |
 | `scan` | `scan --id <ID>` ou `--domain <DOMÍNIO> [--mode passive\|active\|both]` | Scan sob demanda em histórico JSON (`--report-md` opcional) |
 | `proxy` | `run`, `port [NOVA_PORTA]`, `rules (list\|add\|remove\|toggle)` | Proxy headless, porta e regras de interceptação |
-| `campaign` | `capture`, `build`, `list`, `import`, `update-auth`, `scan` | Fluxo de campanhas para sistemas legados |
 | `project` | `init`, `info`, `sitemap`, `note`, `import-history`, `import-api`, `graphql`, `export-sarif`, `report-md` | Workspaces SQLite (`.pxh`), Site Map, APIs e relatórios |
 | `config` | `session (status\|configure\|test)`, `ratelimit (show\|set)` | Session Handler e rate-limit por host |
 | `check` | `health`, `rbac`, `tokens`, `plugins`, `info` | Diagnóstico, política RBAC, entropia de tokens, plugins e CPUs |
@@ -823,6 +792,30 @@ Se a porta padrão (9507) ou a porta configurada já estiver em uso, você tem a
 # Usa a porta 9090 apenas para esta execução
 ./ProxyHunter-CLI.sh proxy run --port 9090
 ```
+
+## Instalação via `pip` ou Docker
+
+### Comando global via `pip`
+
+```bash
+pip install -e .
+proxyhunter --help
+proxyhunter check health
+```
+
+### Execução headless com Docker
+
+```bash
+docker build -t proxyhunter .
+docker run --rm proxyhunter --help
+docker run --rm --network host -v "$(pwd)/reports:/app/reports" proxyhunter \
+  dast http://127.0.0.1:5050 --report-md /app/reports/dast.md --sarif /app/reports/dast.sarif
+```
+
+## Contribuindo e Segurança
+
+- Guia de contribuição, plugins e módulos: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Política de uso autorizado e reporte responsável: [SECURITY.md](SECURITY.md)
 
 ## Licença
 

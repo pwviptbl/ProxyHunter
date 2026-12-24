@@ -293,68 +293,16 @@ def format_cookie_header(cookies: Dict[str, str]) -> str:
     return "; ".join(f"{name}={value}" for name, value in cookies.items())
 
 
-def ecidade_window_cookie_name(url: str) -> Optional[str]:
-    if not url:
-        return None
-    path = urlparse(url).path
-    match = re.search(r"/e-cidade/w/(\d+)(?:/|$)", path)
-    if not match:
-        return None
-    return f"ECIDADEWINDOW{match.group(1)}"
-
-
-def adapt_ecidade_window_cookie(cookie_header: str, route_url: str, existing_cookie_header: str = "") -> str:
-    """
-    Ajusta o cookie ECIDADEWINDOWN para coincidir com a janela da URL /w/N.
-
-    Se o Cookie colado trouxer ECIDADEWINDOW5 e a rota for /w/2, a rota recebe
-    ECIDADEWINDOW2 com o mesmo valor. Se o Cookie colado nao trouxer nenhum
-    ECIDADEWINDOWN, preserva o valor especifico ja capturado na rota, quando
-    existir.
-    """
-    target_cookie = ecidade_window_cookie_name(route_url)
-    if not target_cookie:
-        return cookie_header.strip()
-
-    cookies = parse_cookie_header(cookie_header)
-    if not cookies:
-        return cookie_header.strip()
-
-    window_value = cookies.get(target_cookie)
-    if not window_value:
-        for name, value in cookies.items():
-            if re.fullmatch(r"ECIDADEWINDOW\d+", name):
-                window_value = value
-                break
-
-    if not window_value and existing_cookie_header:
-        existing_cookies = parse_cookie_header(existing_cookie_header)
-        window_value = existing_cookies.get(target_cookie)
-
-    filtered_cookies = {
-        name: value
-        for name, value in cookies.items()
-        if not re.fullmatch(r"ECIDADEWINDOW\d+", name)
-    }
-    if window_value:
-        filtered_cookies[target_cookie] = window_value
-
-    return format_cookie_header(filtered_cookies)
-
-
 def update_campaign_auth(
     campaign: Dict[str, Any],
     update_headers: Optional[Dict[str, str]] = None,
     update_cookies: Optional[Dict[str, str]] = None,
     cookie_header: Optional[str] = None,
-    adapt_ecidade_window: bool = False,
 ) -> int:
     """
-    Atualiza headers e/ou cookies especificos em todas as rotas da campanha.
-    Ideal para injetar sessoes/tokens renovados sem precisar remapear rotas.
+    Atualiza headers e/ou cookies especificos em todas as rotas da lista.
     Quando cookie_header for informado, substitui o header Cookie inteiro em
-    vez de mesclar com cookies antigos da captura. Com adapt_ecidade_window,
-    ajusta ECIDADEWINDOWN conforme a URL /e-cidade/w/N de cada rota.
+    vez de mesclar com cookies antigos da captura.
     Retorna o numero de rotas atualizadas.
     """
     routes = campaign_routes(campaign)
@@ -382,15 +330,7 @@ def update_campaign_auth(
                     cookie_key = ek
                     break
 
-            existing_cookie_str = headers.get(cookie_key, "")
-            if adapt_ecidade_window:
-                new_cookie_str = adapt_ecidade_window_cookie(
-                    cookie_header,
-                    route.get("url", ""),
-                    existing_cookie_str,
-                )
-            else:
-                new_cookie_str = cookie_header.strip()
+            new_cookie_str = cookie_header.strip()
             if headers.get(cookie_key, "") != new_cookie_str:
                 headers[cookie_key] = new_cookie_str
                 changed = True

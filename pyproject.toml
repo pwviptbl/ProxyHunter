@@ -1,3 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proxyhunter"
+version = "1.0.0"
+description = "Proxy interceptador HTTP/HTTPS, scanner DAST e suite de QA de seguranca para CI/CD."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mitmproxy",
+    "requests",
+    "click",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6"]
+browser = ["playwright"]
+reports = ["fpdf2", "PyJWT"]
+tor = ["stem"]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+proxyhunter = "scripts.cli:cli"
+
+[tool.setuptools.packages.find]
+include = ["src*", "scripts*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

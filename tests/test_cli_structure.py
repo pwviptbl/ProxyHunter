@@ -27,7 +27,7 @@ class CliStructureTest(unittest.TestCase):
 
         self.assertEqual(
             visible_commands,
-            {"agent", "campaign", "check", "config", "dast", "project", "proxy", "scan"},
+            {"agent", "check", "config", "dast", "project", "proxy", "scan"},
         )
 
     def test_new_grouped_commands_and_unified_scan(self):
@@ -50,6 +50,17 @@ class CliStructureTest(unittest.TestCase):
             res_plugins = runner.invoke(cli, ["check", "plugins", "--dir", directory, "--json"])
             self.assertEqual(res_plugins.exit_code, 0, res_plugins.stdout)
             self.assertEqual(json.loads(res_plugins.stdout)["loaded_count"], 0)
+
+            examples_dir = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "examples",
+                "plugins",
+            )
+            res_ex_plugins = runner.invoke(cli, ["check", "plugins", "--dir", examples_dir, "--json"])
+            self.assertEqual(res_ex_plugins.exit_code, 0, res_ex_plugins.stdout)
+            ex_data = json.loads(res_ex_plugins.stdout)
+            self.assertEqual(ex_data["loaded_count"], 1)
+            self.assertEqual(ex_data["plugins"][0]["name"], "debug-header-detector")
 
             hist_path = os.path.join(directory, "hist.json")
             report_path = os.path.join(directory, "report.md")
