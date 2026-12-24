@@ -71,10 +71,10 @@ Aplicação com interface gráfica (PySide6) organizada em abas, e uma CLI para 
 
 ### Sessão, Rate-Limit, RBAC, APIs e Entropia
 
-- **Session Handler & Rate-Limit**: macros de reautenticação (cookies/JWT/CSRF), controle de RPS e concorrência máxima por host (aba `Sessão & Rate-Limit`, comandos `session` e `ratelimit`).
-- **Política RBAC**: verificação declarativa de controle de acesso entre perfil autorizado e perfis restritos/anônimo com integração ao Comparador (aba `Política RBAC` e comando `policy check`).
-- **Importador de APIs e GraphQL**: suporte a OpenAPI 3, Swagger 2 e Postman v2.1 (`api import` e menu `Projeto → Importar API...`), além de introspecção GraphQL (`api graphql-introspect` e menu `Projeto → Introspecção GraphQL...`).
-- **Entropia de Tokens (Sequencer)**: cálculo de entropia de Shannon e detecção de tokens sequenciais/fracos (aba `Entropia` e comando `tokens analyze`).
+- **Session Handler & Rate-Limit**: macros de reautenticação (cookies/JWT/CSRF), controle de RPS e concorrência máxima por host (aba `Sessão & Rate-Limit`, comandos `config session` e `config ratelimit`).
+- **Política RBAC**: verificação declarativa de controle de acesso entre perfil autorizado e perfis restritos/anônimo com integração ao Comparador (aba `Política RBAC` e comando `check rbac`).
+- **Importador de APIs e GraphQL**: suporte a OpenAPI 3, Swagger 2 e Postman v2.1 (`project import-api` e menu `Projeto → Importar API...`), além de introspecção GraphQL (`project graphql` e menu `Projeto → Introspecção GraphQL...`).
+- **Entropia de Tokens (Sequencer)**: cálculo de entropia de Shannon e detecção de tokens sequenciais/fracos (aba `Entropia` e comando `check tokens`).
 
 ### WebSocket
 
@@ -133,15 +133,15 @@ PYTHONPATH=. ./.venv/bin/python scripts/cli.py dast http://127.0.0.1:5050 \
 
 # 3) Importar OpenAPI 3.0.3 e fazer introspecção GraphQL no projeto
 curl -s http://127.0.0.1:5050/openapi.json -o logs/qa_openapi.json
-PYTHONPATH=. ./.venv/bin/python scripts/cli.py api import logs/qa_openapi.json --project logs/qa_lab.pxh
-PYTHONPATH=. ./.venv/bin/python scripts/cli.py api graphql-introspect http://127.0.0.1:5050/graphql --project logs/qa_lab.pxh
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py project import-api logs/qa_openapi.json --project logs/qa_lab.pxh
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py project graphql http://127.0.0.1:5050/graphql --project logs/qa_lab.pxh
 
 # 4) Verificação RBAC (PASS em /api/admin/audit, FAIL em /api/internal/metrics)
-PYTHONPATH=. ./.venv/bin/python scripts/cli.py policy check --policy-file vulnerable_app/qa_lab_policy.json
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py check rbac --policy-file vulnerable_app/qa_lab_policy.json
 
 # 5) Análise de entropia, plugins, Site Map e resumo do projeto
-PYTHONPATH=. ./.venv/bin/python scripts/cli.py tokens analyze --token 100001 --token 100002 --token 100003 --token 100004
-PYTHONPATH=. ./.venv/bin/python scripts/cli.py plugins list
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py check tokens --token 100001 --token 100002 --token 100003 --token 100004
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py check plugins
 PYTHONPATH=. ./.venv/bin/python scripts/cli.py project sitemap logs/qa_lab.pxh
 PYTHONPATH=. ./.venv/bin/python scripts/cli.py project info logs/qa_lab.pxh
 ```
@@ -341,67 +341,49 @@ Por padrão, o proxy escuta na porta 9507, mas você pode configurar qualquer po
 
 ```bash
 # Ver a porta configurada
-python cli.py get-port
+./ProxyHunter-CLI.sh proxy port
 
 # Definir uma nova porta
-python cli.py set-port 9090
+./ProxyHunter-CLI.sh proxy port 9090
 
 # Iniciar o proxy com a porta configurada
-python cli.py run
+./ProxyHunter-CLI.sh proxy run
 
 # Ou iniciar com uma porta específica (temporária)
-python cli.py run --port 9090
+./ProxyHunter-CLI.sh proxy run --port 9090
 ```
 
 > 💡 **Dica**: Ao alterar a porta, lembre-se de atualizar também as configurações do seu navegador para usar a nova porta.
 
-### 3.X. CLI (Crawl + Historico)
+### 3.X. CLI Enxuta (8 Comandos Principais)
 
-Para usar a CLI com ambiente virtual e dependencias automaticas:
+A CLI foi organizada em **8 comandos principais** no `--help` para facilitar o uso no dia a dia:
 
 ```bash
 chmod +x ProxyHunter-CLI.sh
 ./ProxyHunter-CLI.sh --help
 ```
 
-#### Crawl simples (HTTP)
-```bash
-./ProxyHunter-CLI.sh crawl --url http://example.com --depth 2 --max-pages 200 --max-forms 200
-```
+| Comando | Subcomandos / Uso | O que faz |
+|---|---|---|
+| `dast` | `dast <URL> [--browser] [--api-spec ...] [--fail-on High]` | Pipeline DAST completo (discovery → passivo → ativo → `.pxh`/MD/SARIF) |
+| `scan` | `scan --id <ID>` ou `--domain <DOMÍNIO> [--mode passive\|active\|both]` | Scan sob demanda em histórico JSON (`--report-md` opcional) |
+| `proxy` | `run`, `port [NOVA_PORTA]`, `rules (list\|add\|remove\|toggle)` | Proxy headless, porta e regras de interceptação |
+| `campaign` | `capture`, `build`, `list`, `import`, `update-auth`, `scan` | Fluxo de campanhas para sistemas legados |
+| `project` | `init`, `info`, `sitemap`, `note`, `import-history`, `import-api`, `graphql`, `export-sarif`, `report-md` | Workspaces SQLite (`.pxh`), Site Map, APIs e relatórios |
+| `config` | `session (status\|configure\|test)`, `ratelimit (show\|set)` | Session Handler e rate-limit por host |
+| `check` | `health`, `rbac`, `tokens`, `plugins`, `info` | Diagnóstico, política RBAC, entropia de tokens, plugins e CPUs |
+| `agent` | `agent <URL> [-o OBJETIVO] [-u USER -p PASS] [--headful]` | Navegação autônoma inteligente com LLM (Playwright) |
 
-#### Crawl com navegador (Playwright, JS)
-```bash
-./ProxyHunter-CLI.sh crawl --url example.com --depth 3 --max-pages 200 --max-forms 200 --browser
-```
+> Aliases legados (`list`, `add`, `remove`, `toggle`, `get-port`, `set-port`, `run`, `crawl`, `history`, `spider`, `scan-passive`, `scan-active`, `scan-both`, `scan-both-domain`, `report-md`, `info`, `healthcheck`, `session`, `ratelimit`, `policy`, `api`, `tokens`, `plugins`) continuam funcionando em modo oculto (`hidden=True`) para compatibilidade com scripts antigos.
 
-#### Listar historico salvo
+#### Scan sob demanda em histórico JSON
 ```bash
-./ProxyHunter-CLI.sh history list --file logs/cli_history.json --limit 50
-```
+# Passivo + ativo em uma entrada específica
+./ProxyHunter-CLI.sh scan --id 3 --mode both --file logs/cli_history.json
 
-#### Scan passivo por ID
-```bash
-./ProxyHunter-CLI.sh scan-passive 3 --file logs/cli_history.json
-```
-
-#### Scan ativo por ID
-```bash
-./ProxyHunter-CLI.sh scan-active 3 --file logs/cli_history.json
-```
-
-#### Scan passivo + ativo (mesmo ID)
-```bash
-./ProxyHunter-CLI.sh scan-both 3 --file logs/cli_history.json
-```
-
-#### Scan passivo + ativo por dominio
-```bash
-./ProxyHunter-CLI.sh scan-both-domain example.com --file logs/cli_history.json
-```
-
-#### Relatorio em Markdown
-```bash
-./ProxyHunter-CLI.sh report-md --domain example.com --file logs/cli_history.json --out logs/report.md
+# Apenas passivo por domínio gerando relatório Markdown
+./ProxyHunter-CLI.sh scan --domain example.com --mode passive --file logs/cli_history.json --report-md logs/report.md
 ```
 
 ### 3.Y. Agente Autônomo Inteligente 🤖
@@ -677,67 +659,39 @@ Navegue normalmente. Quando acessar uma URL que corresponda às regras configura
 
 ### Uso via Linha de Comando (CLI)
 
-A aplicação também pode ser controlada via terminal usando `scripts/cli.py`.
+Exemplos rápidos de uso com os comandos consolidados:
 
-#### Listar Regras
+#### Regras de interceptação
 ```bash
-python scripts/cli.py list
+./ProxyHunter-CLI.sh proxy rules list
+./ProxyHunter-CLI.sh proxy rules add --host exemplo.com --path /login --param user --value admin
+./ProxyHunter-CLI.sh proxy rules toggle 1
+./ProxyHunter-CLI.sh proxy rules remove 1
 ```
 
-#### Adicionar uma Regra
+#### Porta e execução do proxy (headless)
 ```bash
-python scripts/cli.py add --host exemplo.com --path /login --param user --value admin
+# Ver ou alterar a porta
+./ProxyHunter-CLI.sh proxy port
+./ProxyHunter-CLI.sh proxy port 9090
+
+# Iniciar o proxy (porta salva ou temporária)
+./ProxyHunter-CLI.sh proxy run
+./ProxyHunter-CLI.sh proxy run --port 9090
 ```
 
-#### Remover uma Regra
-Use o índice (o número # da lista) para remover.
+#### Sessão e Rate-Limit
 ```bash
-python scripts/cli.py remove 1
+./ProxyHunter-CLI.sh config session status
+./ProxyHunter-CLI.sh config ratelimit set --host api.exemplo.com --rps 5 --concurrency 2
+./ProxyHunter-CLI.sh config ratelimit show
 ```
 
-#### Ativar/Desativar uma Regra
-Use o índice para ativar ou desativar.
+#### Diagnóstico e informações do sistema
 ```bash
-python scripts/cli.py toggle 1
-```
-
-#### Configurar a Porta
-```bash
-# Ver a porta atual
-python scripts/cli.py get-port
-
-# Definir uma nova porta
-python scripts/cli.py set-port 9090
-```
-
-#### Iniciar o Proxy (Headless)
-```bash
-# Inicia com a porta configurada
-python scripts/cli.py run
-
-# Ou especifica uma porta temporária
-python scripts/cli.py run --port 9090
-```
-
-#### Enviar Requisições em Massa (Sender)
-Para automatizar testes de carga ou fuzzing, use o comando `send`. Crie um arquivo `lista.txt` com um valor por linha.
-
-```bash
-# Exemplo de conteúdo para lista.txt
-valor1
-valor2
-valor3
-```
-
-```bash
-python scripts/cli.py send --url http://exemplo.com/api --file lista.txt --param userID --threads 10
-```
-Este comando enviará requisições para `http://exemplo.com/api?userID=valor1`, `.../api?userID=valor2`, etc., usando 10 threads simultâneas.
-
-#### Obter Informações do Sistema
-Para ajudar a decidir o número de threads, use o comando `info`.
-```bash
-python scripts/cli.py info
+./ProxyHunter-CLI.sh check info
+./ProxyHunter-CLI.sh check health
+./ProxyHunter-CLI.sh check plugins
 ```
 
 ## Exemplo de Uso
@@ -802,9 +756,9 @@ ProxyHunter/
 Para verificar a saúde do ambiente (dependências, configurações, OAST, Tor, logs e módulos ativos):
 
 ```bash
-./ProxyHunter-CLI.sh healthcheck
+./ProxyHunter-CLI.sh check health
 # ou em formato JSON:
-./ProxyHunter-CLI.sh healthcheck --json
+./ProxyHunter-CLI.sh check health --json
 ```
 
 Para executar a suíte de testes unitários:
@@ -832,14 +786,14 @@ Se a porta padrão (9507) ou a porta configurada já estiver em uso, você tem a
 
 **Opção 2 - Alterar a Porta via CLI:**
 ```bash
-python cli.py set-port 9090
-python cli.py run
+./ProxyHunter-CLI.sh proxy port 9090
+./ProxyHunter-CLI.sh proxy run
 ```
 
 **Opção 3 - Usar Porta Temporária (CLI):**
 ```bash
 # Usa a porta 9090 apenas para esta execução
-python cli.py run --port 9090
+./ProxyHunter-CLI.sh proxy run --port 9090
 ```
 
 ## Licença

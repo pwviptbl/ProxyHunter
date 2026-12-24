@@ -121,7 +121,7 @@ class QaLabFullEndToEndTest(unittest.TestCase):
 
             api_res = runner.invoke(
                 cli,
-                ["api", "import", spec_path, "--project", pxh_path, "--json"],
+                ["project", "import-api", spec_path, "--project", pxh_path, "--json"],
             )
             self.assertEqual(api_res.exit_code, 0, api_res.stdout or api_res.output)
             api_data = json.loads(api_res.stdout)
@@ -131,7 +131,7 @@ class QaLabFullEndToEndTest(unittest.TestCase):
             # 3) GraphQL Introspection
             gql_res = runner.invoke(
                 cli,
-                ["api", "graphql-introspect", f"{self.base_url}/graphql", "--project", pxh_path, "--json"],
+                ["project", "graphql", f"{self.base_url}/graphql", "--project", pxh_path, "--json"],
             )
             self.assertEqual(gql_res.exit_code, 0, gql_res.stdout or gql_res.output)
             gql_data = json.loads(gql_res.stdout)
@@ -156,13 +156,13 @@ class QaLabFullEndToEndTest(unittest.TestCase):
             with open(fail_policy_path, "w", encoding="utf-8") as f:
                 json.dump({**base_policy, "routes": [{"id": 2, "method": "GET", "url": f"{self.base_url}/api/internal/metrics"}]}, f)
 
-            pass_res = runner.invoke(cli, ["policy", "check", "--policy-file", pass_policy_path, "--json"])
+            pass_res = runner.invoke(cli, ["check", "rbac", "--policy-file", pass_policy_path, "--json"])
             self.assertEqual(pass_res.exit_code, 0, pass_res.stdout or pass_res.output)
             pass_data = json.loads(pass_res.stdout)
             self.assertEqual(pass_data["summary"]["pass"], 2)
             self.assertEqual(pass_data["summary"]["fail"], 0)
 
-            fail_res = runner.invoke(cli, ["policy", "check", "--policy-file", fail_policy_path, "--json"])
+            fail_res = runner.invoke(cli, ["check", "rbac", "--policy-file", fail_policy_path, "--json"])
             self.assertEqual(fail_res.exit_code, 1, fail_res.stdout or fail_res.output)
             fail_data = json.loads(fail_res.stdout)
             self.assertEqual(fail_data["summary"]["fail"], 2)
@@ -193,14 +193,14 @@ class QaLabFullEndToEndTest(unittest.TestCase):
             weak_tokens = requests.get(f"{self.base_url}/api/tokens/weak", timeout=5).json()
             strong_tokens = requests.get(f"{self.base_url}/api/tokens/strong", timeout=5).json()
 
-            weak_args = ["tokens", "analyze", "--json"]
+            weak_args = ["check", "tokens", "--json"]
             for tok in weak_tokens:
                 weak_args.extend(["--token", tok])
             weak_res = runner.invoke(cli, weak_args)
             self.assertEqual(weak_res.exit_code, 0, weak_res.stdout or weak_res.output)
             self.assertEqual(json.loads(weak_res.stdout)["quality"], "WEAK")
 
-            strong_args = ["tokens", "analyze", "--json"]
+            strong_args = ["check", "tokens", "--json"]
             for tok in strong_tokens:
                 strong_args.extend(["--token", tok])
             strong_res = runner.invoke(cli, strong_args)

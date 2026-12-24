@@ -41,4 +41,4 @@ jobs:
       - name: Run CLI healthcheck
         env:
           PYTHONPATH: .
-        run: python scripts/cli.py healthcheck
+        run: python scripts/cli.py check health

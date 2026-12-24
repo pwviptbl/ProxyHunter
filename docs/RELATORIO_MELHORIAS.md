@@ -97,11 +97,11 @@ O relatório inclui:
 1. Verifique se há dados no histórico
 2. Confirme se a API Key está configurada (no modo IA) ou use o modo local
 3. Verifique os logs em `logs/proxy.log` para identificar o erro
-4. Execute `./ProxyHunter-CLI.sh healthcheck` para validar o ambiente
+4. Execute `./ProxyHunter-CLI.sh check health` para validar o ambiente
 
 ### Erro de API Key inválida
 - Verifique se a chave está correta em `config/ai_config.json`
-- Valide a instalação com `./ProxyHunter-CLI.sh healthcheck`
+- Valide a instalação com `./ProxyHunter-CLI.sh check health`
 
 ### PDF vazio ou com erro
 - Verifique os logs para ver se a IA retornou conteúdo

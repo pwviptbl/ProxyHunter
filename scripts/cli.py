@@ -1,5 +1,6 @@
 import sys
 import os
+import copy
 import json
 import click
 import threading
@@ -17,10 +18,7 @@ from src.core.agent import AutonomousAgent, LLMConfig
 
 @click.group()
 def cli():
-    """
-    Iniciando CLI - Ferramenta de linha de comando para gerenciar
-    regras de interceptação e executar o proxy.
-    """
+    """ProxyHunter CLI - Proxy interceptador, DAST e utilitários de QA."""
     pass
 
 
@@ -38,7 +36,7 @@ addon_instance = InterceptAddon(config_instance, history_instance, spider=spider
 
 
 
-@cli.command('list')
+@cli.command('list', hidden=True)
 def list_rules():
     """Lista todas as regras de interceptação configuradas."""
     config = InterceptConfig()
@@ -65,7 +63,7 @@ def list_rules():
         )
 
 
-@cli.command('add')
+@cli.command('add', hidden=True)
 @click.option('--host', required=True, help="Host/domínio a ser interceptado.")
 @click.option('--path', required=True, help="Caminho da rota (ex: /contato).")
 @click.option('--param', 'param_name', required=True, help="Nome do parâmetro a ser modificado.")
@@ -81,7 +79,7 @@ def add_rule(host, path, param_name, param_value):
         click.echo(click.style(f"✗ {message}", fg="red"))
 
 
-@cli.command('remove')
+@cli.command('remove', hidden=True)
 @click.argument('index', type=int)
 def remove_rule(index):
     """Remove uma regra pelo seu número de índice."""
@@ -130,7 +128,7 @@ CAMPAIGN_INSERTION_LOCATIONS = {
 }
 
 
-@cli.command('toggle')
+@cli.command('toggle', hidden=True)
 @click.argument('index', type=int)
 def toggle_rule(index):
     """Ativa ou desativa uma regra pelo seu número de índice."""
@@ -147,7 +145,7 @@ def toggle_rule(index):
         click.echo(click.style(f"✗ Erro: Índice #{index} é inválido.", fg="red"))
 
 
-@cli.command('set-port')
+@cli.command('set-port', hidden=True)
 @click.argument('port', type=int)
 def set_port(port):
     """Define a porta do proxy."""
@@ -160,7 +158,7 @@ def set_port(port):
         click.echo(click.style(f"✗ {message}", fg="red"))
 
 
-@cli.command('get-port')
+@cli.command('get-port', hidden=True)
 def get_port():
     """Mostra a porta configurada do proxy."""
     config = InterceptConfig()
@@ -168,7 +166,7 @@ def get_port():
     click.echo(click.style(f"Porta configurada: {port}", fg="cyan"))
 
 
-@cli.command('run')
+@cli.command('run', hidden=True)
 @click.option('--port', type=int, default=None, help="Porta para o proxy escutar (padrão: configuração salva ou 9507)")
 def run_proxy(port):
     """Inicia o proxy em modo headless."""
@@ -182,11 +180,11 @@ def run_proxy(port):
     rules = config.get_rules()
 
     if not rules:
-        click.echo(click.style("\n⚠️ Nenhuma regra configurada. Adicione uma com 'add' primeiro.", fg="yellow"))
+        click.echo(click.style("\n⚠️ Nenhuma regra configurada. Adicione uma com 'proxy rules add' primeiro.", fg="yellow"))
         return
 
     click.echo(click.style("=" * 60, fg="cyan"))
-    click.echo(click.style("🚀 Iniciando Iniciando em modo headless...", bold=True, fg="cyan"))
+    click.echo(click.style("🚀 Iniciando ProxyHunter em modo headless...", bold=True, fg="cyan"))
     click.echo(click.style("=" * 60, fg="cyan"))
 
     log.info(f"Proxy (CLI) iniciando na porta {actual_port}...")
@@ -679,7 +677,7 @@ def campaign_scan(campaign_file, active, passive, scan_types, insertion_location
             click.echo("Nenhuma vulnerabilidade encontrada para relatorio.")
 
 
-@cli.command('crawl')
+@cli.command('crawl', hidden=True)
 @click.option('--url', 'start_urls', multiple=True, required=True, help="URL(s) iniciais para navegacao.")
 @click.option('--depth', default=2, show_default=True, type=int, help="Profundidade maxima do crawl.")
 @click.option('--max-pages', default=200, show_default=True, type=int, help="Maximo de paginas GET a visitar.")
@@ -781,7 +779,7 @@ def crawl(start_urls, depth, max_pages, max_forms, delay, timeout, port, no_subm
     click.echo(f"- Spider salvo em: {spider_out}")
 
 
-@cli.group('history')
+@cli.group('history', hidden=True)
 def history_group():
     """Comandos de consulta ao historico salvo."""
     pass
@@ -811,7 +809,7 @@ def history_list(history_file, limit):
         )
 
 
-@cli.command('scan-passive')
+@cli.command('scan-passive', hidden=True)
 @click.argument('request_id', type=int)
 @click.option('--file', 'history_file', default="logs/cli_history.json", show_default=True, help="Arquivo de historico.")
 def scan_passive(request_id, history_file):
@@ -840,7 +838,7 @@ def scan_passive(request_id, history_file):
         click.echo(click.style("✓ Nenhuma vulnerabilidade detectada.", fg="green"))
 
 
-@cli.command('scan-active')
+@cli.command('scan-active', hidden=True)
 @click.argument('request_id', type=int)
 @click.option('--file', 'history_file', default="logs/cli_history.json", show_default=True, help="Arquivo de historico.")
 def scan_active(request_id, history_file):
@@ -879,7 +877,7 @@ def scan_active(request_id, history_file):
         click.echo(click.style("✓ Nenhuma vulnerabilidade detectada.", fg="green"))
 
 
-@cli.command('scan-both')
+@cli.command('scan-both', hidden=True)
 @click.argument('request_id', type=int)
 @click.option('--file', 'history_file', default="logs/cli_history.json", show_default=True, help="Arquivo de historico.")
 def scan_both(request_id, history_file):
@@ -926,7 +924,7 @@ def scan_both(request_id, history_file):
         click.echo(click.style("✓ Nenhuma vulnerabilidade detectada.", fg="green"))
 
 
-@cli.command('scan-both-domain')
+@cli.command('scan-both-domain', hidden=True)
 @click.argument('domain', type=str)
 @click.option('--file', 'history_file', default="logs/cli_history.json", show_default=True, help="Arquivo de historico.")
 @click.option('--limit', default=None, type=int, help="Limite de entradas a escanear.")
@@ -982,7 +980,7 @@ def scan_both_domain(domain, history_file, limit):
     click.echo(click.style(f"✓ Scan concluido para {len(matches)} entradas. Novas vulnerabilidades: {total_added}.", fg="green"))
 
 
-@cli.command('report-md')
+@cli.command('report-md', hidden=True)
 @click.option('--domain', default=None, help="Filtra vulnerabilidades por dominio/host.")
 @click.option('--file', 'history_file', default="logs/cli_history.json", show_default=True, help="Arquivo de historico.")
 @click.option('--out', 'out_file', default="logs/report.md", show_default=True, help="Arquivo de saida do relatorio.")
@@ -1039,7 +1037,7 @@ def report_md(domain, history_file, out_file):
     click.echo(click.style(f"✓ Relatorio gerado em: {out_file}", fg="green"))
 
 
-@cli.group('spider')
+@cli.group('spider', hidden=True)
 def spider_group():
     """Comandos de consulta ao spider salvo."""
     pass
@@ -1064,7 +1062,7 @@ def spider_list(spider_file, limit):
         click.echo(url)
 
 
-@cli.command('info')
+@cli.command('info', hidden=True)
 def system_info():
     """Exibe informações do sistema, como o número de núcleos de CPU."""
     cpu_cores = os.cpu_count() or 1
@@ -1224,7 +1222,7 @@ def agent_navigate(url, objective, username, password, headful):
     click.echo(f"  proxyhunter scan-active <ID> --file {history_out}")
 
 
-@cli.command('healthcheck')
+@cli.command('healthcheck', hidden=True)
 @click.option('--json', 'as_json', is_flag=True, help="Exibe o diagnóstico em formato JSON.")
 def healthcheck(as_json):
     """Verifica a saúde do ambiente, dependências, configurações e logs."""
@@ -1373,7 +1371,7 @@ def project_note(project_path, target_type, target_key, text, list_all):
         click.echo(click.style(f"✓ Anotação salva para {target_type}:{target_key}.", fg="green"))
 
 
-@cli.group('session')
+@cli.group('session', hidden=True)
 def session_group():
     """Configura e testa o Session Handler (macro de reautenticação)."""
     pass
@@ -1488,7 +1486,7 @@ def session_test(config_file):
         sys.exit(1)
 
 
-@cli.group('ratelimit')
+@cli.group('ratelimit', hidden=True)
 def ratelimit_group():
     """Configura rate-limit (RPS) e concorrência máxima por host."""
     pass
@@ -1547,7 +1545,7 @@ def ratelimit_set(config_file, rps, concurrency, host):
         sys.exit(1)
 
 
-@cli.group('policy')
+@cli.group('policy', hidden=True)
 def policy_group():
     """Verificação declarativa de políticas de controle de acesso (RBAC Compliance)."""
     pass
@@ -1631,7 +1629,7 @@ def policy_check(policy_file, project_path, routes_file, report_md, as_json, con
         sys.exit(1)
 
 
-@cli.group('api')
+@cli.group('api', hidden=True)
 def api_group():
     """Importa especificações OpenAPI/Swagger/Postman e inspeciona endpoints GraphQL."""
     pass
@@ -1772,7 +1770,7 @@ def project_export_sarif(project_path, out_file):
     click.echo(click.style(f"✓ SARIF exportado para {path}.", fg="green"))
 
 
-@cli.group('tokens')
+@cli.group('tokens', hidden=True)
 def tokens_group():
     """Analisa entropia e aleatoriedade de tokens/IDs de sessão."""
     pass
@@ -1798,7 +1796,7 @@ def tokens_analyze(input_file, inline_tokens, as_json):
         click.echo(format_token_analysis_text(report))
 
 
-@cli.group('plugins')
+@cli.group('plugins', hidden=True)
 def plugins_group():
     """Lista e verifica plugins externos da comunidade (PassivePlugin)."""
     pass
@@ -1924,6 +1922,154 @@ def dast_command(
 
     if result.get("failed_gate"):
         sys.exit(1)
+
+
+def _clone_command(cmd, name=None, hidden=False):
+    cloned = copy.copy(cmd)
+    cloned.name = name or cmd.name
+    cloned.hidden = hidden
+    return cloned
+
+
+@cli.command('scan')
+@click.option('--id', 'request_id', default=None, type=int, help="ID de uma entrada específica no histórico JSON.")
+@click.option('--domain', default=None, type=str, help="Executa o scan em todas as entradas de um domínio.")
+@click.option(
+    '--mode',
+    type=click.Choice(['passive', 'active', 'both'], case_sensitive=False),
+    default='both',
+    show_default=True,
+    help="Modo do scanner.",
+)
+@click.option('--file', 'history_file', default='logs/cli_history.json', show_default=True, help="Arquivo de histórico JSON.")
+@click.option('--limit', default=None, type=int, help="Limite de entradas quando usar --domain.")
+@click.option('--report-md', 'report_md_path', default=None, help="Gera relatório Markdown após concluir.")
+@click.pass_context
+def scan_unified(ctx, request_id, domain, mode, history_file, limit, report_md_path):
+    """Executa scan passivo/ativo em entradas do histórico JSON."""
+    if request_id is None and not domain:
+        click.echo(click.style("✗ Informe --id <ID> ou --domain <DOMÍNIO>.", fg="red"), err=True)
+        sys.exit(1)
+    if request_id is not None and domain:
+        click.echo(click.style("✗ Use apenas --id OU --domain por execução.", fg="red"), err=True)
+        sys.exit(1)
+
+    normalized_mode = mode.lower()
+    if request_id is not None:
+        if normalized_mode == 'passive':
+            ctx.invoke(scan_passive, request_id=request_id, history_file=history_file)
+        elif normalized_mode == 'active':
+            ctx.invoke(scan_active, request_id=request_id, history_file=history_file)
+        else:
+            ctx.invoke(scan_both, request_id=request_id, history_file=history_file)
+    else:
+        if normalized_mode == 'both':
+            ctx.invoke(scan_both_domain, domain=domain, history_file=history_file, limit=limit)
+        else:
+            try:
+                entries = _load_json(history_file)
+            except FileNotFoundError:
+                click.echo(f"Arquivo nao encontrado: {history_file}")
+                return
+            target_domain = domain.strip().lower()
+            matches = [item for item in entries if target_domain in str(item.get("url", "")).lower()]
+            if not matches:
+                click.echo(f"Nenhuma entrada encontrada para o dominio: {target_domain}")
+                return
+            if limit is not None:
+                matches = matches[:max(1, limit)]
+
+            total_added = 0
+            if normalized_mode == 'passive':
+                scanner = VulnerabilityScanner()
+                for entry in matches:
+                    total_added += _merge_vulns(entry, scanner.scan_entry(entry))
+            else:
+                config = InterceptConfig()
+                active = ActiveScanner(
+                    oast_client=OASTClient(config),
+                    enabled_modules=config.get_active_scan_modules(),
+                )
+                for index, entry in enumerate(matches, start=1):
+                    base_request = {
+                        'method': entry.get('method', ''),
+                        'url': entry.get('url', ''),
+                        'headers': entry.get('request_headers', {}) or {},
+                        'body': entry.get('request_body', '') or '',
+                        '_scan_label': _scan_label(index, len(matches), entry, prefix="Domínio"),
+                    }
+                    total_added += _merge_vulns(entry, active.scan_request(base_request))
+            _save_json(history_file, entries)
+            click.echo(click.style(f"✓ Scan ({normalized_mode}) concluído para {len(matches)} entrada(s). Novas vulnerabilidades: {total_added}.", fg="green"))
+
+    if report_md_path:
+        ctx.invoke(report_md, domain=domain, history_file=history_file, out_file=report_md_path)
+
+
+@cli.group('proxy')
+def proxy_group():
+    """Proxy headless, porta e regras de interceptação."""
+    pass
+
+
+proxy_group.add_command(_clone_command(run_proxy, name='run', hidden=False))
+
+
+@proxy_group.command('port')
+@click.argument('new_port', required=False, type=int)
+def proxy_port(new_port):
+    """Exibe ou define a porta do proxy."""
+    config = InterceptConfig()
+    if new_port is None:
+        click.echo(click.style(f"Porta configurada: {config.get_port()}", fg="cyan"))
+        return
+    success, message = config.set_port(new_port)
+    if success:
+        click.echo(click.style(f"✓ {message}", fg="green"))
+    else:
+        click.echo(click.style(f"✗ {message}", fg="red"), err=True)
+        sys.exit(1)
+
+
+@proxy_group.group('rules')
+def proxy_rules_group():
+    """Gerencia regras de interceptação do proxy."""
+    pass
+
+
+proxy_rules_group.add_command(_clone_command(list_rules, name='list', hidden=False))
+proxy_rules_group.add_command(_clone_command(add_rule, name='add', hidden=False))
+proxy_rules_group.add_command(_clone_command(remove_rule, name='remove', hidden=False))
+proxy_rules_group.add_command(_clone_command(toggle_rule, name='toggle', hidden=False))
+
+
+# Reúne APIs, GraphQL e relatório Markdown dentro de 'project'
+project_group.add_command(_clone_command(api_import, name='import-api', hidden=False))
+project_group.add_command(_clone_command(api_graphql_introspect, name='graphql', hidden=False))
+project_group.add_command(_clone_command(report_md, name='report-md', hidden=False))
+
+
+@cli.group('config')
+def config_group():
+    """Configurações de sessão e rate-limit por host."""
+    pass
+
+
+config_group.add_command(_clone_command(session_group, name='session', hidden=False))
+config_group.add_command(_clone_command(ratelimit_group, name='ratelimit', hidden=False))
+
+
+@cli.group('check')
+def check_group():
+    """Diagnóstico e verificações (health, rbac, tokens, plugins, info)."""
+    pass
+
+
+check_group.add_command(_clone_command(healthcheck, name='health', hidden=False))
+check_group.add_command(_clone_command(policy_check, name='rbac', hidden=False))
+check_group.add_command(_clone_command(tokens_analyze, name='tokens', hidden=False))
+check_group.add_command(_clone_command(plugins_list, name='plugins', hidden=False))
+check_group.add_command(_clone_command(system_info, name='info', hidden=False))
 
 
 if __name__ == "__main__":
