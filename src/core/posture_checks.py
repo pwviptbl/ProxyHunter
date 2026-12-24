@@ -300,3 +300,164 @@ def check_exposed_artifacts(
         )
 
     return findings
+
+
+def _send_request(
+    session: requests.Session,
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    json_payload: Any = None,
+    rate_limiter: Optional[HostRateLimiter] = None,
+    timeout: float = 8.0,
+) -> requests.Response:
+    if rate_limiter is not None:
+        with rate_limiter.acquire(url):
+            return session.request(
+                method,
+                url,
+                headers=headers or {},
+                json=json_payload,
+                timeout=timeout,
+                allow_redirects=False,
+                verify=False,
+            )
+    return session.request(
+        method,
+        url,
+        headers=headers or {},
+        json=json_payload,
+        timeout=timeout,
+        allow_redirects=False,
+        verify=False,
+    )
+
+
+def check_graphql_posture(
+    endpoint_url: str,
+    session: requests.Session,
+    *,
+    rate_limiter: Optional[HostRateLimiter] = None,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 8.0,
+) -> List[Dict[str, Any]]:
+    """Verifica configurações defensivas de GraphQL (introspecção exposta e query batching)."""
+    target = str(endpoint_url or "").strip()
+    if not target:
+        return []
+
+    req_headers = dict(headers or {})
+    req_headers.setdefault("Content-Type", "application/json")
+    findings: List[Dict[str, Any]] = []
+
+    # 1) Introspecção habilitada
+    try:
+        resp = _send_request(
+            session,
+            "POST",
+            target,
+            headers=req_headers,
+            json_payload={"query": "{ __schema { queryType { name } } }"},
+            rate_limiter=rate_limiter,
+            timeout=timeout,
+        )
+        if int(resp.status_code) == 200:
+            payload = resp.json()
+            if isinstance(payload, dict) and isinstance((payload.get("data") or {}).get("__schema"), dict):
+                findings.append(
+                    {
+                        "type": "GraphQL Introspection Enabled",
+                        "severity": "Medium",
+                        "source": "Posture",
+                        "method": "POST",
+                        "url": target,
+                        "parameter": "query",
+                        "description": (
+                            "Introspecção GraphQL está habilitada no endpoint, expondo schema, queries e mutations."
+                        ),
+                        "evidence": "Campo data.__schema retornado com HTTP 200.",
+                    }
+                )
+    except (requests.RequestException, ValueError, TypeError):
+        pass
+
+    # 2) Query batching irrestrito
+    try:
+        batch_payload = [{"query": "{ __typename }"}, {"query": "{ __typename }"}]
+        resp_batch = _send_request(
+            session,
+            "POST",
+            target,
+            headers=req_headers,
+            json_payload=batch_payload,
+            rate_limiter=rate_limiter,
+            timeout=timeout,
+        )
+        if int(resp_batch.status_code) == 200:
+            parsed = resp_batch.json()
+            if isinstance(parsed, list) and len(parsed) == 2:
+                findings.append(
+                    {
+                        "type": "GraphQL Query Batching Enabled",
+                        "severity": "Low",
+                        "source": "Posture",
+                        "method": "POST",
+                        "url": target,
+                        "parameter": "",
+                        "description": (
+                            "Endpoint aceita múltiplas operações GraphQL em lote (batching). "
+                            "Avalie limites de profundidade, custo e quantidade por requisição."
+                        ),
+                        "evidence": "Resposta em lista JSON com 2 resultados para array de 2 queries.",
+                    }
+                )
+    except (requests.RequestException, ValueError, TypeError):
+        pass
+
+    return findings
+
+
+def check_http_methods(
+    base_url: str,
+    session: requests.Session,
+    *,
+    rate_limiter: Optional[HostRateLimiter] = None,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 8.0,
+) -> List[Dict[str, Any]]:
+    """Verifica se o método HTTP TRACE está habilitado no servidor."""
+    parsed = urlparse(str(base_url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return []
+
+    target = urlunparse((parsed.scheme, parsed.netloc, "/", "", "", ""))
+    try:
+        resp = _send_request(
+            session,
+            "TRACE",
+            target,
+            headers=dict(headers or {}),
+            rate_limiter=rate_limiter,
+            timeout=timeout,
+        )
+    except requests.RequestException:
+        return []
+
+    body = resp.text or ""
+    if int(resp.status_code) == 200 and ("TRACE /" in body.upper() or "message/http" in _get_header_ci(dict(resp.headers), "Content-Type").lower()):
+        return [
+            {
+                "type": "HTTP TRACE Method Enabled",
+                "severity": "Medium",
+                "source": "Posture",
+                "method": "TRACE",
+                "url": target,
+                "parameter": "",
+                "description": (
+                    "O método HTTP TRACE está habilitado e ecoa a requisição recebida (risco de XST)."
+                ),
+                "evidence": f"HTTP {resp.status_code} ao enviar TRACE {target}",
+            }
+        ]
+    return []

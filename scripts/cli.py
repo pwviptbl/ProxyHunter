@@ -1840,12 +1840,18 @@ def plugins_list(plugins_dir, as_json):
 @click.option('--project', 'project_path', default=None, help="Salva histórico, escopo e achados em projeto SQLite (.pxh).")
 @click.option('--report-md', default=None, help="Salva relatório Markdown.")
 @click.option('--sarif', 'sarif_out', default=None, help="Exporta achados em SARIF 2.1.0.")
+@click.option('--junit', 'junit_out', default=None, help="Exporta resultado em JUnit XML (GitLab/Jenkins/Azure DevOps).")
+@click.option('--webhook-url', default=None, help="Envia resumo JSON para Slack, Discord ou webhook genérico.")
+@click.option('--graphql-url', default=None, help="Endpoint GraphQL explícito para checagem de postura (introspecção/batching).")
+@click.option('--csrf-url', default=None, help="URL GET para renovar token anti-CSRF antes de requisições mutantes.")
+@click.option('--csrf-field', default="_csrf_token", show_default=True, help="Nome do campo anti-CSRF no form/JSON.")
+@click.option('--csrf-header', default="", help="Header opcional para enviar o token anti-CSRF (ex.: X-CSRF-Token).")
 @click.option('--plugins-dir', default=None, help="Pasta opcional de plugins passivos externos.")
 @click.option('--header', multiple=True, help="Header extra no formato 'Chave: Valor' (pode repetir).")
 @click.option('--cookie', 'cookies', multiple=True, help="Cookie extra no formato 'nome=valor' (pode repetir).")
 @click.option('--workers', default=1, show_default=True, type=int, help="Número de workers paralelos no scan ativo.")
 @click.option('--ignore-file', default=None, type=click.Path(exists=True), help="Arquivo JSON de supressão/baseline (.proxyhunter-ignore.json).")
-@click.option('--no-posture', is_flag=True, default=False, help="Desativa verificações de postura (CORS e artefatos sensíveis expostos).")
+@click.option('--no-posture', is_flag=True, default=False, help="Desativa verificações de postura (CORS, TRACE, GraphQL e artefatos expostos).")
 @click.option('--auth-url', default=None, help="URL de login/token para autenticar antes do discovery.")
 @click.option('--auth-body', default=None, help="Corpo JSON ou form enviado para --auth-url.")
 @click.option('--auth-token-path', default="access_token", show_default=True, help="Caminho JSON do token retornado por --auth-url.")
@@ -1873,6 +1879,12 @@ def dast_command(
     project_path,
     report_md,
     sarif_out,
+    junit_out,
+    webhook_url,
+    graphql_url,
+    csrf_url,
+    csrf_field,
+    csrf_header,
     plugins_dir,
     header,
     cookies,
@@ -1886,7 +1898,8 @@ def dast_command(
     config_file,
     as_json,
 ):
-    """Executa pipeline DAST completo (discovery → passivo → postura → ativo → .pxh / MD / SARIF)."""
+    """Executa pipeline DAST completo (discovery → passivo → postura → ativo → .pxh / MD / SARIF / JUnit)."""
+    from src.core.csrf_handler import CsrfTokenHandler
     from src.core.dast_runner import DastRunner, format_dast_markdown_report
     from src.core.rate_limiter import HostRateLimiter
     from src.core.session_handler import SessionHandler
@@ -1934,6 +1947,16 @@ def dast_command(
             inject_header_prefix="Bearer ",
         )
 
+    csrf_handler = None
+    if csrf_url:
+        csrf_handler = CsrfTokenHandler(
+            enabled=True,
+            token_url=csrf_url,
+            field_name=csrf_field,
+            header_name=csrf_header,
+            timeout=timeout,
+        )
+
     runner = DastRunner(
         target_url=target_url,
         max_depth=depth,
@@ -1955,9 +1978,17 @@ def dast_command(
         oast_client=oast_client,
         ignore_file=ignore_file,
         run_posture_checks=not no_posture,
+        graphql_url=graphql_url,
+        csrf_handler=csrf_handler,
     )
     try:
-        result = runner.run(fail_on=fail_on, report_md=report_md, sarif_out=sarif_out)
+        result = runner.run(
+            fail_on=fail_on,
+            report_md=report_md,
+            sarif_out=sarif_out,
+            junit_out=junit_out,
+            webhook_url=webhook_url,
+        )
     except RuntimeError as exc:
         click.echo(click.style(f"✗ {exc}", fg="red"), err=True)
         sys.exit(1)

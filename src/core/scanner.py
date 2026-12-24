@@ -377,6 +377,30 @@ class VulnerabilityScanner:
                     'method': request_data.get('method', ''),
                 })
                 log.info(f"Cabeçalho de segurança ausente detectado em {request_data.get('url', '')}: {header}")
+
+        csp_value = str(headers.get('content-security-policy') or '')
+        if csp_value:
+            csp_lower = csp_value.lower()
+            weak_reasons = []
+            if "'unsafe-inline'" in csp_lower:
+                weak_reasons.append("'unsafe-inline'")
+            if "'unsafe-eval'" in csp_lower:
+                weak_reasons.append("'unsafe-eval'")
+            if "script-src *" in csp_lower or "default-src *" in csp_lower:
+                weak_reasons.append("wildcard '*'")
+            if weak_reasons:
+                vulnerabilities.append({
+                    'type': 'Weak Content-Security-Policy',
+                    'severity': 'Medium',
+                    'source': 'Passive',
+                    'description': (
+                        "Content-Security-Policy contém diretivas permissivas: "
+                        + ", ".join(weak_reasons)
+                    ),
+                    'evidence': f"CSP: {csp_value[:180]}",
+                    'url': request_data.get('url', ''),
+                    'method': request_data.get('method', ''),
+                })
         return vulnerabilities
 
     def _detect_insecure_cookies(self, request_data: Dict, response_data: Dict) -> List[Dict]:

@@ -1,0 +1,61 @@
+# Exemplo de esteira DevSecOps para GitLab CI (Gitleaks + Semgrep + Trivy + ProxyHunter DAST + RBAC)
+stages:
+  - static_security
+  - dast
+
+gitleaks:
+  stage: static_security
+  image: zricethezav/gitleaks:latest
+  script:
+    - gitleaks detect --source . --no-git --verbose
+
+semgrep:
+  stage: static_security
+  image: returntocorp/semgrep:latest
+  script:
+    - semgrep --config auto --error --sarif --output semgrep.sarif .
+  artifacts:
+    when: always
+    paths: [semgrep.sarif]
+
+trivy:
+  stage: static_security
+  image: aquasec/trivy:latest
+  script:
+    - trivy fs --severity CRITICAL,HIGH --exit-code 1 .
+
+proxyhunter_dast:
+  stage: dast
+  image: python:3.12-slim
+  needs: [gitleaks, semgrep, trivy]
+  variables:
+    PYTHONPATH: /opt/proxyhunter
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+    - git clone https://github.com/pwviptbl/ProxyHunter.git /opt/proxyhunter
+    - pip install --no-cache-dir -r /opt/proxyhunter/config/requirements.txt
+  script:
+    - mkdir -p reports
+    - |
+      python /opt/proxyhunter/scripts/cli.py dast "$STAGING_URL" \
+        --auth-url "$STAGING_URL/api/auth/token" \
+        --auth-body "$DAST_AUTH_BODY" \
+        --auth-token-path access_token \
+        --workers 4 \
+        --ignore-file .proxyhunter-ignore.json \
+        --project reports/dast.pxh \
+        --report-md reports/dast.md \
+        --sarif reports/dast.sarif \
+        --junit reports/dast-junit.xml \
+        --webhook-url "$DAST_WEBHOOK_URL" \
+        --fail-on High
+    - |
+      python /opt/proxyhunter/scripts/cli.py check rbac \
+        --policy-file security/rbac_policy.json \
+        --report-md reports/rbac.md
+  artifacts:
+    when: always
+    reports:
+      junit: reports/dast-junit.xml
+    paths:
+      - reports/

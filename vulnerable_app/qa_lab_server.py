@@ -389,7 +389,11 @@ def create_qa_lab_app(files_dir: Optional[str] = None) -> Flask:
 
     @app.route("/graphql", methods=["POST"])
     def graphql_endpoint():
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        # Aceita batching (lista de operações) para validar check_graphql_posture
+        if isinstance(body, list):
+            return jsonify([{"data": {"__typename": "Query"}} for _ in body])
+        body = body or {}
         query = str(body.get("query") or "")
         if "__schema" in query or "IntrospectionQuery" in query:
             return jsonify(_build_graphql_schema())

@@ -25,10 +25,17 @@ import requests
 from src.core.active_scanner import ActiveScanner
 from src.core.api_importer import load_api_spec_file
 from src.core.campaign import build_campaign, campaign_routes, is_static_resource
+from src.core.csrf_handler import CsrfTokenHandler
 from src.core.history import RequestHistory
+from src.core.integrations import export_junit_xml, send_webhook_notification
 from src.core.oast_client import OASTClient
 from src.core.plugin_loader import PluginManager
-from src.core.posture_checks import check_cors_policy, check_exposed_artifacts
+from src.core.posture_checks import (
+    check_cors_policy,
+    check_exposed_artifacts,
+    check_graphql_posture,
+    check_http_methods,
+)
 from src.core.project_store import ProjectStore
 from src.core.rate_limiter import HostRateLimiter
 from src.core.sarif_exporter import export_sarif_file
@@ -125,6 +132,8 @@ class DastRunner:
         oast_client: Optional[OASTClient] = None,
         ignore_file: Optional[str] = None,
         run_posture_checks: bool = True,
+        graphql_url: Optional[str] = None,
+        csrf_handler: Optional[CsrfTokenHandler] = None,
     ):
         self.target_url = _normalize_url(target_url)
         parsed = urlparse(self.target_url)
@@ -153,6 +162,8 @@ class DastRunner:
         self.oast_client = oast_client
         self.ignore_file = ignore_file
         self.run_posture_checks = bool(run_posture_checks)
+        self.graphql_url = str(graphql_url or "").strip() or None
+        self.csrf_handler = csrf_handler
 
     def _emit_progress(self, message: str) -> None:
         if not self.progress_callback:
@@ -533,6 +544,8 @@ class DastRunner:
         fail_on: Optional[str] = None,
         report_md: Optional[str] = None,
         sarif_out: Optional[str] = None,
+        junit_out: Optional[str] = None,
+        webhook_url: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Executa o fluxo DAST completo e retorna o relatório consolidado."""
         store = None
@@ -650,6 +663,36 @@ class DastRunner:
                             timeout=self.timeout,
                         )
                     )
+                    posture_findings.extend(
+                        check_http_methods(
+                            self.target_url,
+                            posture_session,
+                            rate_limiter=self.rate_limiter,
+                            headers=effective_headers,
+                            timeout=self.timeout,
+                        )
+                    )
+                    gql_targets = []
+                    if self.graphql_url:
+                        gql_targets.append(self.graphql_url)
+                    for discovered_url in posture_urls:
+                        if urlparse(discovered_url).path.rstrip("/").lower().endswith("/graphql"):
+                            gql_targets.append(discovered_url)
+                    seen_gql = set()
+                    for gql_url in gql_targets:
+                        norm_gql = _normalize_url(gql_url)
+                        if norm_gql in seen_gql:
+                            continue
+                        seen_gql.add(norm_gql)
+                        posture_findings.extend(
+                            check_graphql_posture(
+                                norm_gql,
+                                posture_session,
+                                rate_limiter=self.rate_limiter,
+                                headers=effective_headers,
+                                timeout=self.timeout,
+                            )
+                        )
 
                 posture_findings_count = len(posture_findings)
                 if posture_findings:
@@ -708,6 +751,7 @@ class DastRunner:
                         enabled_modules=self.enabled_modules,
                         rate_limiter=self.rate_limiter,
                         session_handler=self.session_handler,
+                        csrf_handler=self.csrf_handler,
                     )
                     found = scanner_instance.scan_request(req_data) or []
                     return (int(source_id) if source_id is not None else None, found)
@@ -730,6 +774,7 @@ class DastRunner:
                         enabled_modules=self.enabled_modules,
                         rate_limiter=self.rate_limiter,
                         session_handler=self.session_handler,
+                        csrf_handler=self.csrf_handler,
                     )
                     for idx, route in enumerate(routes, start=1):
                         meta = route.get("campaign_metadata") or {}
@@ -824,6 +869,7 @@ class DastRunner:
                     "project": self.project_path,
                     "report_md": report_md,
                     "sarif": sarif_out,
+                    "junit": junit_out,
                     "ignore_file": self.ignore_file,
                 },
             }
@@ -837,6 +883,12 @@ class DastRunner:
 
             if sarif_out:
                 export_sarif_file(filtered_entries_for_sarif, sarif_out)
+
+            if junit_out:
+                export_junit_xml(result, junit_out)
+
+            if webhook_url:
+                result["artifacts"]["webhook"] = send_webhook_notification(webhook_url, result, timeout=self.timeout)
 
             self._emit_progress(
                 f"DAST concluído: {len(all_findings)} achado(s) ativo(s), "
