@@ -289,6 +289,7 @@ def create_qa_lab_app(files_dir: Optional[str] = None) -> Flask:
                     <li><a href="/view-file?name=welcome.txt">File Viewer (Path Traversal / LFI)</a></li>
                     <li><a href="/redirect?next=/">Redirect (Open Redirect)</a></li>
                     <li><a href="/api/config">API Config (segredos fictícios + X-Debug-Token)</a></li>
+                    <li><a href="/api/cors-misconfig">CORS Permissivo (Origin refletido + Credentials)</a></li>
                     <li><a href="/openapi.json">OpenAPI 3.0.3 Spec</a></li>
                     <li><a href="/api/tokens/weak">Tokens Fracos (sequenciais)</a></li>
                     <li><a href="/api/tokens/strong">Tokens Fortes (CSPRNG)</a></li>
@@ -323,6 +324,7 @@ def create_qa_lab_app(files_dir: Optional[str] = None) -> Flask:
             """
             <h2>Login QA Lab</h2>
             <form method="post" action="/login">
+                <input type="hidden" name="_csrf_token" value="lab-csrf-token-123">
                 Username: <input type="text" name="username"><br>
                 Password: <input type="password" name="password"><br>
                 <input type="submit" value="Entrar">
@@ -455,6 +457,21 @@ def create_qa_lab_app(files_dir: Optional[str] = None) -> Flask:
     @app.route("/api/tokens/strong")
     def tokens_strong():
         return jsonify([secrets.token_hex(16) for _ in range(10)])
+
+    @app.route("/api/cors-misconfig")
+    def cors_misconfig():
+        # VULNERABILIDADE INTENCIONAL (QA): reflete qualquer Origin com Credentials: true
+        resp = make_response(jsonify({"status": "ok", "cors": "permissive"}), 200)
+        origin = request.headers.get("Origin")
+        if origin:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Access-Control-Allow-Credentials"] = "true"
+        return resp
+
+    @app.route("/.env")
+    def fake_dotenv():
+        # Artefato fictício (QA) para validar detecção defensiva de arquivos expostos
+        return Response("APP_ENV=qa_lab\nAPP_DEBUG=true\n", mimetype="text/plain")
 
     return app
 

@@ -47,8 +47,13 @@ class FormParser(HTMLParser):
         elif self._current_form and tag in ('input', 'select', 'textarea'):
             input_name = attrs_dict.get('name') or ''
             input_type = attrs_dict.get('type') or tag
+            input_value = attrs_dict.get('value') or ''
             if input_name:
-                self._current_form['inputs'].append({'name': input_name, 'type': input_type})
+                self._current_form['inputs'].append({
+                    'name': input_name,
+                    'type': input_type,
+                    'value': input_value,
+                })
     
     def handle_endtag(self, tag):
         if tag == 'form' and self._current_form:

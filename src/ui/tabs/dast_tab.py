@@ -105,6 +105,9 @@ class DastTab(QWidget):
         self.timeout_spin.setRange(1.0, 120.0)
         self.timeout_spin.setValue(10.0)
         self.timeout_spin.setSuffix(" s")
+        self.workers_spin = QSpinBox()
+        self.workers_spin.setRange(1, 16)
+        self.workers_spin.setValue(1)
 
         limits_row.addWidget(QLabel("Profundidade:"))
         limits_row.addWidget(self.depth_spin)
@@ -114,6 +117,8 @@ class DastTab(QWidget):
         limits_row.addWidget(self.max_forms_spin)
         limits_row.addWidget(QLabel("Timeout:"))
         limits_row.addWidget(self.timeout_spin)
+        limits_row.addWidget(QLabel("Workers:"))
+        limits_row.addWidget(self.workers_spin)
         limits_row.addStretch()
         form.addRow("Limites:", limits_row)
 
@@ -122,6 +127,8 @@ class DastTab(QWidget):
         self.passive_cb.setChecked(True)
         self.active_cb = QCheckBox("Scan Ativo")
         self.active_cb.setChecked(True)
+        self.posture_cb = QCheckBox("Postura (CORS/Config)")
+        self.posture_cb.setChecked(True)
         self.forms_cb = QCheckBox("Submeter Formulários")
         self.forms_cb.setChecked(True)
         self.browser_cb = QCheckBox("Usar Browser (Playwright/SPA)")
@@ -131,6 +138,7 @@ class DastTab(QWidget):
 
         opts_row.addWidget(self.passive_cb)
         opts_row.addWidget(self.active_cb)
+        opts_row.addWidget(self.posture_cb)
         opts_row.addWidget(self.forms_cb)
         opts_row.addWidget(self.browser_cb)
         opts_row.addWidget(self.headful_cb)
@@ -146,9 +154,22 @@ class DastTab(QWidget):
         spec_row.addWidget(browse_spec_btn)
         form.addRow("Spec API:", spec_row)
 
+        ignore_row = QHBoxLayout()
+        self.ignore_file_input = QLineEdit()
+        self.ignore_file_input.setPlaceholderText("Opcional: .proxyhunter-ignore.json (baseline/supressão)")
+        browse_ignore_btn = QPushButton("Selecionar...")
+        browse_ignore_btn.clicked.connect(self._browse_ignore_file)
+        ignore_row.addWidget(self.ignore_file_input)
+        ignore_row.addWidget(browse_ignore_btn)
+        form.addRow("Arquivo Ignore:", ignore_row)
+
         self.header_input = QLineEdit()
         self.header_input.setPlaceholderText("Opcional: Chave: Valor (ex.: Authorization: Bearer ...)")
         form.addRow("Header Extra:", self.header_input)
+
+        self.cookie_input = QLineEdit()
+        self.cookie_input.setPlaceholderText("Opcional: session=abc123; role=admin")
+        form.addRow("Cookie:", self.cookie_input)
 
         layout.addWidget(cfg_group)
 
@@ -199,12 +220,29 @@ class DastTab(QWidget):
         if filepath:
             self.api_spec_input.setText(filepath)
 
+    def _browse_ignore_file(self) -> None:
+        filepath, _ = QFileDialog.getOpenFileName(
+            self,
+            "Selecionar Arquivo de Supressão (.json)",
+            "",
+            "JSON (*.json);;Todos os arquivos (*)",
+        )
+        if filepath:
+            self.ignore_file_input.setText(filepath)
+
     def _parse_extra_headers(self) -> Dict[str, str]:
+        headers: Dict[str, str] = {}
         raw = self.header_input.text().strip()
-        if not raw or ":" not in raw:
-            return {}
-        key, value = raw.split(":", 1)
-        return {key.strip(): value.strip()} if key.strip() else {}
+        if raw and ":" in raw:
+            key, value = raw.split(":", 1)
+            if key.strip():
+                headers[key.strip()] = value.strip()
+        cookie_val = self.cookie_input.text().strip()
+        if cookie_val:
+            existing_key = next((k for k in headers if k.lower() == "cookie"), "Cookie")
+            merged = "; ".join(p for p in [headers.get(existing_key, "").strip(), cookie_val] if p)
+            headers[existing_key] = merged
+        return headers
 
     def _run_dast(self) -> None:
         target = self.target_input.text().strip()
@@ -213,6 +251,7 @@ class DastTab(QWidget):
             return
 
         api_spec = self.api_spec_input.text().strip() or None
+        ignore_file = self.ignore_file_input.text().strip() or None
         self._run_start_history_id = self.history.current_id
         self.run_btn.setEnabled(False)
         self.export_md_btn.setEnabled(False)
@@ -229,10 +268,13 @@ class DastTab(QWidget):
             "timeout": self.timeout_spin.value(),
             "run_passive": self.passive_cb.isChecked(),
             "run_active": self.active_cb.isChecked(),
+            "run_posture_checks": self.posture_cb.isChecked(),
             "submit_forms": self.forms_cb.isChecked(),
             "use_browser": self.browser_cb.isChecked(),
             "headless": not self.headful_cb.isChecked(),
+            "workers": self.workers_spin.value(),
             "api_spec_path": api_spec,
+            "ignore_file": ignore_file,
             "rate_limiter": self.rate_limiter,
             "session_handler": self.session_handler,
             "enabled_modules": self.config.get_active_scan_modules(),

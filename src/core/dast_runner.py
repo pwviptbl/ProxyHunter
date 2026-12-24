@@ -13,6 +13,7 @@ Em uma única execução:
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 from collections import Counter, deque
 from datetime import datetime
@@ -25,7 +26,9 @@ from src.core.active_scanner import ActiveScanner
 from src.core.api_importer import load_api_spec_file
 from src.core.campaign import build_campaign, campaign_routes, is_static_resource
 from src.core.history import RequestHistory
+from src.core.oast_client import OASTClient
 from src.core.plugin_loader import PluginManager
+from src.core.posture_checks import check_cors_policy, check_exposed_artifacts
 from src.core.project_store import ProjectStore
 from src.core.rate_limiter import HostRateLimiter
 from src.core.sarif_exporter import export_sarif_file
@@ -33,6 +36,7 @@ from src.core.scanner import VulnerabilityScanner
 from src.core.session_handler import SessionHandler
 from src.core.sitemap import build_sitemap, format_sitemap_tree
 from src.core.spider import FormParser, LinkParser
+from src.core.suppression import apply_suppressions, load_suppression_rules
 
 
 SEVERITY_RANK = {
@@ -57,6 +61,16 @@ def _same_scope(url: str, target_netloc: str) -> bool:
     return parsed.scheme in ("http", "https") and parsed.netloc.lower() == target_netloc.lower()
 
 
+_CSRF_FIELD_TOKENS = (
+    "csrf",
+    "xsrf",
+    "_token",
+    "authenticity_token",
+    "nonce",
+    "__requestverificationtoken",
+)
+
+
 def _fill_form_data(inputs: List[Dict[str, str]]) -> Dict[str, str]:
     data: Dict[str, str] = {}
     for field in inputs or []:
@@ -65,7 +79,11 @@ def _fill_form_data(inputs: List[Dict[str, str]]) -> Dict[str, str]:
             continue
         ftype = str(field.get("type") or "text").lower()
         lower_name = name.lower()
-        if "email" in lower_name or ftype == "email":
+        raw_value = str(field.get("value") or "")
+        # Preserva tokens anti-CSRF e campos ocultos emitidos pelo servidor
+        if raw_value and (ftype == "hidden" or any(tok in lower_name for tok in _CSRF_FIELD_TOKENS)):
+            data[name] = raw_value
+        elif "email" in lower_name or ftype == "email":
             data[name] = "qa@example.local"
         elif "pass" in lower_name or ftype == "password":
             data[name] = "testpass123"
@@ -103,6 +121,10 @@ class DastRunner:
         headless: bool = True,
         history: Optional[RequestHistory] = None,
         progress_callback: Optional[Callable[[str], None]] = None,
+        workers: int = 1,
+        oast_client: Optional[OASTClient] = None,
+        ignore_file: Optional[str] = None,
+        run_posture_checks: bool = True,
     ):
         self.target_url = _normalize_url(target_url)
         parsed = urlparse(self.target_url)
@@ -127,6 +149,10 @@ class DastRunner:
         self.headless = bool(headless)
         self._external_history = history
         self.progress_callback = progress_callback
+        self.workers = max(1, int(workers or 1))
+        self.oast_client = oast_client
+        self.ignore_file = ignore_file
+        self.run_posture_checks = bool(run_posture_checks)
 
     def _emit_progress(self, message: str) -> None:
         if not self.progress_callback:
@@ -532,6 +558,17 @@ class DastRunner:
         discovery_mode = "browser" if self.use_browser else "http"
 
         try:
+            # 0. Autenticação inicial (quando SessionHandler possui macro_url e ainda sem credenciais)
+            if (
+                self.session_handler is not None
+                and self.session_handler.enabled
+                and self.session_handler.macro_url
+                and not self.session_handler.cookies
+                and not self.session_handler.injected_headers
+            ):
+                self._emit_progress(f"Autenticando via {self.session_handler.macro_url}...")
+                self.session_handler.refresh_session()
+
             # 1. Descoberta
             self._emit_progress(f"Iniciando discovery ({discovery_mode}) em {self.target_url}...")
             if self.use_browser:
@@ -583,23 +620,76 @@ class DastRunner:
                     if vulns and entry.get("id") is not None:
                         history.add_vulnerabilities_to_entry(int(entry["id"]), vulns)
 
-            # 3. Filtro de superfície + Scan Ativo
+            # 2.5. Checks defensivos de postura (CORS + artefatos sensíveis expostos)
+            posture_findings_count = 0
+            if self.run_posture_checks:
+                entries = _scoped_entries()
+                self._emit_progress("Executando verificações defensivas de postura (CORS / artefatos expostos)...")
+                effective_headers = dict(self.base_headers)
+                if self.session_handler is not None and self.session_handler.enabled:
+                    effective_headers = self.session_handler.apply_to_headers(self.target_url, effective_headers)
+                posture_urls = [self.target_url] + [str(e.get("url") or "") for e in entries]
+                with requests.Session() as posture_session:
+                    posture_session.verify = False
+                    posture_findings = []
+                    posture_findings.extend(
+                        check_cors_policy(
+                            posture_urls,
+                            posture_session,
+                            rate_limiter=self.rate_limiter,
+                            headers=effective_headers,
+                            timeout=self.timeout,
+                        )
+                    )
+                    posture_findings.extend(
+                        check_exposed_artifacts(
+                            self.target_url,
+                            posture_session,
+                            rate_limiter=self.rate_limiter,
+                            headers=effective_headers,
+                            timeout=self.timeout,
+                        )
+                    )
+
+                posture_findings_count = len(posture_findings)
+                if posture_findings:
+                    url_to_id = {
+                        _normalize_url(str(e.get("url") or "")): int(e["id"])
+                        for e in entries
+                        if e.get("id") is not None
+                    }
+                    for pf in posture_findings:
+                        pf_url = _normalize_url(str(pf.get("url") or self.target_url))
+                        if pf_url in url_to_id:
+                            history.add_vulnerabilities_to_entry(url_to_id[pf_url], [pf])
+                        else:
+                            parsed_pf = urlparse(pf_url)
+                            history.add_raw_request(
+                                method=str(pf.get("method") or "GET"),
+                                url=pf_url,
+                                host=parsed_pf.netloc or self.target_netloc,
+                                path=parsed_pf.path or "/",
+                                status=200,
+                                request_headers={},
+                                request_body="",
+                                response_headers={},
+                                response_body="",
+                                vulnerabilities=[pf],
+                            )
+
+            # 3. Filtro de superfície + Scan Ativo (sequencial ou paralelo)
             testable_routes_count = 0
             if self.run_active:
                 entries = _scoped_entries()
                 campaign = build_campaign(entries, name="dast", scope=[self.target_netloc])
                 routes = campaign_routes(campaign)
                 testable_routes_count = len(routes)
-                self._emit_progress(f"Executando scan ativo em {testable_routes_count} rota(s) testável(is)...")
-
-                active = ActiveScanner(
-                    use_tor=False,
-                    oast_client=None,
-                    enabled_modules=self.enabled_modules,
-                    rate_limiter=self.rate_limiter,
-                    session_handler=self.session_handler,
+                self._emit_progress(
+                    f"Executando scan ativo em {testable_routes_count} rota(s) testável(is) "
+                    f"(workers={self.workers})..."
                 )
-                for idx, route in enumerate(routes, start=1):
+
+                def _scan_one(idx: int, route: Dict[str, Any]) -> Tuple[Optional[int], List[Dict[str, Any]]]:
                     meta = route.get("campaign_metadata") or {}
                     source_id = meta.get("source_history_id") or route.get("id")
                     req_data = {
@@ -612,27 +702,88 @@ class DastRunner:
                     self._emit_progress(
                         f"[Ativo {idx}/{testable_routes_count}] {req_data['method']} {req_data['url']}"
                     )
-                    vulns = active.scan_request(req_data) or []
-                    if vulns and source_id is not None:
-                        history.add_vulnerabilities_to_entry(int(source_id), vulns)
+                    scanner_instance = ActiveScanner(
+                        use_tor=False,
+                        oast_client=self.oast_client,
+                        enabled_modules=self.enabled_modules,
+                        rate_limiter=self.rate_limiter,
+                        session_handler=self.session_handler,
+                    )
+                    found = scanner_instance.scan_request(req_data) or []
+                    return (int(source_id) if source_id is not None else None, found)
 
-            # 4. Consolidação
+                if self.workers > 1 and testable_routes_count > 1:
+                    max_workers = min(self.workers, testable_routes_count)
+                    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                        futures = [
+                            executor.submit(_scan_one, idx, route)
+                            for idx, route in enumerate(routes, start=1)
+                        ]
+                        for future in as_completed(futures):
+                            source_id, vulns = future.result()
+                            if vulns and source_id is not None:
+                                history.add_vulnerabilities_to_entry(source_id, vulns)
+                else:
+                    active = ActiveScanner(
+                        use_tor=False,
+                        oast_client=self.oast_client,
+                        enabled_modules=self.enabled_modules,
+                        rate_limiter=self.rate_limiter,
+                        session_handler=self.session_handler,
+                    )
+                    for idx, route in enumerate(routes, start=1):
+                        meta = route.get("campaign_metadata") or {}
+                        source_id = meta.get("source_history_id") or route.get("id")
+                        req_data = {
+                            "id": source_id,
+                            "method": route.get("method"),
+                            "url": route.get("url"),
+                            "headers": route.get("request_headers") or route.get("headers") or {},
+                            "body": route.get("request_body") or route.get("body") or "",
+                        }
+                        self._emit_progress(
+                            f"[Ativo {idx}/{testable_routes_count}] {req_data['method']} {req_data['url']}"
+                        )
+                        vulns = active.scan_request(req_data) or []
+                        if vulns and source_id is not None:
+                            history.add_vulnerabilities_to_entry(int(source_id), vulns)
+
+            # 4. Consolidação + Baseline / Supressão
             self._emit_progress("Consolidando achados e Site Map...")
             final_entries = _scoped_entries()
             sitemap = build_sitemap(final_entries)
-            all_findings: List[Dict[str, Any]] = []
-            severity_counter: Counter = Counter()
+            suppression_rules = load_suppression_rules(self.ignore_file) if self.ignore_file else []
+
+            raw_findings: List[Dict[str, Any]] = []
+            filtered_entries_for_sarif: List[Dict[str, Any]] = []
+            all_suppressed: List[Dict[str, Any]] = []
 
             for entry in final_entries:
+                entry_vulns: List[Dict[str, Any]] = []
                 for vuln in entry.get("vulnerabilities") or []:
                     if not isinstance(vuln, dict):
                         continue
                     item = dict(vuln)
                     item.setdefault("url", entry.get("url", ""))
                     item.setdefault("method", entry.get("method", ""))
-                    sev = str(item.get("severity") or "Info").capitalize()
-                    severity_counter[sev] += 1
-                    all_findings.append(item)
+                    entry_vulns.append(item)
+
+                if suppression_rules:
+                    kept_vulns, ignored_vulns = apply_suppressions(entry_vulns, suppression_rules)
+                    all_suppressed.extend(ignored_vulns)
+                else:
+                    kept_vulns = entry_vulns
+
+                raw_findings.extend(kept_vulns)
+                entry_copy = dict(entry)
+                entry_copy["vulnerabilities"] = kept_vulns
+                filtered_entries_for_sarif.append(entry_copy)
+
+            all_findings = raw_findings
+            severity_counter: Counter = Counter()
+            for item in all_findings:
+                sev = str(item.get("severity") or "Info").capitalize()
+                severity_counter[sev] += 1
 
             normalized_fail_on = None
             failed_gate = False
@@ -649,12 +800,15 @@ class DastRunner:
                 "generated_at": datetime.now().isoformat(timespec="seconds"),
                 "summary": {
                     "discovery_mode": discovery_mode,
+                    "workers": self.workers,
                     "pages_visited": discovery["pages_visited"],
                     "forms_submitted": discovery["forms_submitted"],
                     "api_endpoints_imported": imported_api_count,
                     "total_requests": len(final_entries),
                     "testable_routes_scanned": testable_routes_count,
+                    "posture_findings": posture_findings_count,
                     "total_findings": len(all_findings),
+                    "suppressed_findings": len(all_suppressed),
                 },
                 "severity_counts": {
                     sev: severity_counter.get(sev, 0)
@@ -665,10 +819,12 @@ class DastRunner:
                 "sitemap_stats": sitemap.get("stats") or {},
                 "sitemap_tree": format_sitemap_tree(sitemap),
                 "findings": all_findings,
+                "suppressed_findings": all_suppressed,
                 "artifacts": {
                     "project": self.project_path,
                     "report_md": report_md,
                     "sarif": sarif_out,
+                    "ignore_file": self.ignore_file,
                 },
             }
 
@@ -680,10 +836,11 @@ class DastRunner:
                     f.write(format_dast_markdown_report(result))
 
             if sarif_out:
-                export_sarif_file(final_entries, sarif_out)
+                export_sarif_file(filtered_entries_for_sarif, sarif_out)
 
             self._emit_progress(
-                f"DAST concluído: {len(all_findings)} achado(s) em {len(final_entries)} requisição(ões)."
+                f"DAST concluído: {len(all_findings)} achado(s) ativo(s), "
+                f"{len(all_suppressed)} suprimido(s), em {len(final_entries)} requisição(ões)."
             )
             return result
         finally:
@@ -706,7 +863,10 @@ def format_dast_markdown_report(result: Dict[str, Any]) -> str:
         f"- Formulários submetidos: {summary.get('forms_submitted', 0)}",
         f"- Endpoints de API importados: {summary.get('api_endpoints_imported', 0)}",
         f"- Rotas testáveis escaneadas (ativo): {summary.get('testable_routes_scanned', 0)}",
+        f"- Workers ativos: {summary.get('workers', 1)}",
+        f"- Achados de postura (CORS / artefatos): {summary.get('posture_findings', 0)}",
         f"- Total de achados: {summary.get('total_findings', 0)}",
+        f"- Achados suprimidos (baseline): {summary.get('suppressed_findings', 0)}",
         f"- Gate (`--fail-on {result.get('fail_on') or 'None'}`): **{'FAILED' if result.get('failed_gate') else 'PASSED'}**",
         "",
         "## Severidades",

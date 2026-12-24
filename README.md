@@ -66,8 +66,9 @@ Aplicação com interface gráfica (PySide6) organizada em abas, e uma CLI para 
 
 ### DAST Unificado (GUI e CLI)
 
-- Pipeline completo em um comando (`dast`): discovery (HTTP BFS ou Playwright/Chromium com `--browser` para SPAs) → scan passivo (+ plugins) → filtro de superfície testável → scan ativo (com rate-limit e sessão) → `.pxh`, relatório Markdown, SARIF 2.1.0 e gate de CI (`--fail-on`).
-- Aba `DAST` na GUI PySide6 para disparar scans rápidos, acompanhar progresso em tempo real e exportar Markdown/SARIF.
+- Pipeline completo em um comando (`dast`): discovery (HTTP BFS ou Playwright/Chromium com `--browser` para SPAs) → autenticação opcional (`--auth-url`/`--auth-body`/`--cookie`) → scan passivo (+ plugins) → verificações defensivas de postura (CORS e artefatos expostos como `/.env`, `/.git/HEAD`, `/actuator/env`, com proteção anti soft-404) → filtro de superfície testável → scan ativo (com paralelismo via `--workers`, rate-limit, sessão e OAST quando `--config` estiver definido) → baseline/supressão (`--ignore-file`) → `.pxh`, relatório Markdown, SARIF 2.1.0 e gate de CI (`--fail-on`).
+- Preserva automaticamente tokens anti-CSRF e campos `hidden` emitidos pelo servidor ao submeter formulários.
+- Aba `DAST` na GUI PySide6 para disparar scans rápidos (`Workers`, `Postura`, `Arquivo Ignore`, `Cookie`, `Browser/Headful`), acompanhar progresso em tempo real e exportar Markdown/SARIF.
 
 ### Sessão, Rate-Limit, RBAC, APIs e Entropia
 
@@ -123,9 +124,18 @@ O repositório inclui um laboratório Flask isolado em `127.0.0.1:5050` (`vulner
 
 # 2) Pipeline DAST completo (HTTP BFS ou --browser para SPAs) + relatórios + gate de CI
 PYTHONPATH=. ./.venv/bin/python scripts/cli.py dast http://127.0.0.1:5050 \
-  --max-pages 20 --max-forms 10 \
+  --max-pages 20 --max-forms 10 --workers 3 \
   --project logs/qa_lab.pxh --report-md logs/qa_lab.md --sarif logs/qa_lab.sarif \
   --fail-on High
+
+# Modo CI autenticado com baseline/supressão (.proxyhunter-ignore.json)
+PYTHONPATH=. ./.venv/bin/python scripts/cli.py dast http://127.0.0.1:5050 \
+  --auth-url http://127.0.0.1:5050/api/auth/token \
+  --auth-body '{"username":"admin","password":"admin123"}' \
+  --auth-token-path access_token \
+  --cookie "env=qa" --workers 4 \
+  --ignore-file .proxyhunter-ignore.json \
+  --sarif logs/qa_lab.sarif --fail-on High
 
 # Modo browser (Playwright/Chromium — requer navegador instalado via `playwright install chromium`)
 PYTHONPATH=. ./.venv/bin/python scripts/cli.py dast http://127.0.0.1:5050 \
@@ -376,6 +386,22 @@ chmod +x ProxyHunter-CLI.sh
 | `agent` | `agent <URL> [-o OBJETIVO] [-u USER -p PASS] [--headful]` | Navegação autônoma inteligente com LLM (Playwright) |
 
 > Aliases legados (`list`, `add`, `remove`, `toggle`, `get-port`, `set-port`, `run`, `crawl`, `history`, `spider`, `scan-passive`, `scan-active`, `scan-both`, `scan-both-domain`, `report-md`, `info`, `healthcheck`, `session`, `ratelimit`, `policy`, `api`, `tokens`, `plugins`) continuam funcionando em modo oculto (`hidden=True`) para compatibilidade com scripts antigos.
+
+#### Arquivo de baseline / supressão (`.proxyhunter-ignore.json`)
+
+Use `--ignore-file .proxyhunter-ignore.json` no comando `dast` (ou na aba `DAST`) para silenciar riscos aceitos antes do gate `--fail-on` e da exportação Markdown/SARIF. Todos os filtros aceitam glob case-insensitive (`type`, `url_pattern`, `parameter`, `method`, `severity`, `source`):
+
+```json
+{
+  "rules": [
+    {
+      "type": "Cabeçalho de segurança ausente*",
+      "url_pattern": "http://127.0.0.1*",
+      "reason": "Staging local usa HTTP sem HSTS."
+    }
+  ]
+}
+```
 
 #### Scan sob demanda em histórico JSON
 ```bash

@@ -1842,6 +1842,13 @@ def plugins_list(plugins_dir, as_json):
 @click.option('--sarif', 'sarif_out', default=None, help="Exporta achados em SARIF 2.1.0.")
 @click.option('--plugins-dir', default=None, help="Pasta opcional de plugins passivos externos.")
 @click.option('--header', multiple=True, help="Header extra no formato 'Chave: Valor' (pode repetir).")
+@click.option('--cookie', 'cookies', multiple=True, help="Cookie extra no formato 'nome=valor' (pode repetir).")
+@click.option('--workers', default=1, show_default=True, type=int, help="Número de workers paralelos no scan ativo.")
+@click.option('--ignore-file', default=None, type=click.Path(exists=True), help="Arquivo JSON de supressão/baseline (.proxyhunter-ignore.json).")
+@click.option('--no-posture', is_flag=True, default=False, help="Desativa verificações de postura (CORS e artefatos sensíveis expostos).")
+@click.option('--auth-url', default=None, help="URL de login/token para autenticar antes do discovery.")
+@click.option('--auth-body', default=None, help="Corpo JSON ou form enviado para --auth-url.")
+@click.option('--auth-token-path', default="access_token", show_default=True, help="Caminho JSON do token retornado por --auth-url.")
 @click.option(
     '--fail-on',
     type=click.Choice(["Critical", "High", "Medium", "Low", "Info", "None"], case_sensitive=False),
@@ -1849,7 +1856,7 @@ def plugins_list(plugins_dir, as_json):
     show_default=True,
     help="Retorna exit code 1 se houver achados com severidade >= ao limite.",
 )
-@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json (Rate-Limit / Session Handler).")
+@click.option('--config', 'config_file', default=None, help="Caminho opcional de intercept_config.json (Rate-Limit / Session Handler / OAST).")
 @click.option('--json', 'as_json', is_flag=True, help="Exibe o resultado em JSON.")
 def dast_command(
     target_url,
@@ -1868,11 +1875,18 @@ def dast_command(
     sarif_out,
     plugins_dir,
     header,
+    cookies,
+    workers,
+    ignore_file,
+    no_posture,
+    auth_url,
+    auth_body,
+    auth_token_path,
     fail_on,
     config_file,
     as_json,
 ):
-    """Executa pipeline DAST completo (discovery → passivo → ativo → .pxh / MD / SARIF)."""
+    """Executa pipeline DAST completo (discovery → passivo → postura → ativo → .pxh / MD / SARIF)."""
     from src.core.dast_runner import DastRunner, format_dast_markdown_report
     from src.core.rate_limiter import HostRateLimiter
     from src.core.session_handler import SessionHandler
@@ -1883,12 +1897,42 @@ def dast_command(
             hk, hv = raw_h.split(":", 1)
             headers[hk.strip()] = hv.strip()
 
+    if cookies:
+        cookie_pairs = [str(c).strip() for c in cookies if str(c).strip()]
+        if cookie_pairs:
+            existing_key = next((k for k in headers if k.lower() == "cookie"), "Cookie")
+            merged = "; ".join(
+                p for p in [headers.get(existing_key, "").strip(), "; ".join(cookie_pairs)] if p
+            )
+            headers[existing_key] = merged
+
     rate_limiter = None
     session_handler = None
+    oast_client = None
     if config_file:
         cfg = InterceptConfig(config_file)
         rate_limiter = HostRateLimiter.from_dict(cfg.get_rate_limit_config())
         session_handler = SessionHandler.from_dict(cfg.get_session_handler_config())
+        oast_client = OASTClient(cfg)
+
+    if auth_url:
+        body_str = str(auth_body or "")
+        macro_headers = {}
+        if body_str.lstrip().startswith("{"):
+            macro_headers["Content-Type"] = "application/json"
+        elif body_str:
+            macro_headers["Content-Type"] = "application/x-www-form-urlencoded"
+        session_handler = SessionHandler(
+            enabled=True,
+            macro_method="POST",
+            macro_url=auth_url,
+            macro_headers=macro_headers,
+            macro_body=body_str,
+            json_token_path=auth_token_path,
+            capture_cookies=True,
+            inject_header_name="Authorization",
+            inject_header_prefix="Bearer ",
+        )
 
     runner = DastRunner(
         target_url=target_url,
@@ -1907,6 +1951,10 @@ def dast_command(
         headers=headers,
         use_browser=browser,
         headless=not headful,
+        workers=workers,
+        oast_client=oast_client,
+        ignore_file=ignore_file,
+        run_posture_checks=not no_posture,
     )
     try:
         result = runner.run(fail_on=fail_on, report_md=report_md, sarif_out=sarif_out)
