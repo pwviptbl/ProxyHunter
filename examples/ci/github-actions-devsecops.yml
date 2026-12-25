@@ -33,16 +33,17 @@ jobs:
           config: p/default
 
       - name: Trivy (Filesystem / Dependencies)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: fs
-          severity: CRITICAL,HIGH
-          format: sarif
-          output: trivy.sarif
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" \
+            ghcr.io/aquasecurity/trivy:latest fs \
+            --severity CRITICAL,HIGH \
+            --format sarif \
+            --output /workspace/trivy.sarif \
+            /workspace
 
       - name: Upload Trivy SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy.sarif
 
@@ -73,7 +74,7 @@ jobs:
 
       - name: Publicar SARIF do ProxyHunter no GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: reports/dast.sarif
 

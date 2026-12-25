@@ -36,7 +36,8 @@ jobs:
       - name: Smoke test CLI inside container
         run: |
           docker run --rm proxyhunter:smoke --help
-          docker run --rm proxyhunter:smoke check health
+          docker run --rm -u 12345:12345 proxyhunter:smoke --help
+          docker run --rm -u 12345:12345 proxyhunter:smoke check health
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
