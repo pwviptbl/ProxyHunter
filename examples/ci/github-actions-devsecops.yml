@@ -1,5 +1,5 @@
-# Exemplo de esteira DevSecOps completa (Gitleaks + Semgrep + Trivy + ProxyHunter DAST + RBAC)
-# Ajuste URLs, secrets e policy RBAC para o seu ambiente de homologação/staging.
+# Exemplo completo de esteira DevSecOps no GitHub Actions:
+# Gitleaks (Secrets) + Semgrep (SAST) + Trivy (SCA/Container) + Build + ProxyHunter DAST (via Action nativa)
 name: DevSecOps Pipeline
 
 on:
@@ -46,60 +46,44 @@ jobs:
         with:
           sarif_file: trivy.sarif
 
-  dast-staging:
-    name: ProxyHunter DAST + RBAC
+  build-and-dast:
+    name: Build + ProxyHunter DAST
     needs: static-security
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Build e subir aplicação efêmera para teste DAST
+        run: |
+          docker build -t app-demo:ci .
+          docker run -d --name app-demo -p 127.0.0.1:5050:5050 app-demo:ci
+          curl --retry 20 --retry-delay 1 --retry-connrefused -sSf http://127.0.0.1:5050/ > /dev/null
+
+      - name: Executar ProxyHunter DAST (GitHub Action)
+        uses: pwviptbl/ProxyHunter@main
         with:
-          python-version: "3.12"
+          target-url: http://127.0.0.1:5050
+          # Use mode: docker para usar a imagem publicada no GHCR:
+          # mode: docker
+          workers: "4"
+          report-md: reports/dast.md
+          sarif: reports/dast.sarif
+          junit: reports/dast-junit.xml
+          fail-on: High
 
-      - name: Instalar ProxyHunter
-        run: |
-          git clone https://github.com/pwviptbl/ProxyHunter.git /opt/proxyhunter
-          pip install -r /opt/proxyhunter/config/requirements.txt
-
-      - name: Executar DAST + JUnit + SARIF + Webhook
-        env:
-          PYTHONPATH: /opt/proxyhunter
-          TARGET_URL: ${{ vars.STAGING_URL }}
-          DAST_AUTH_BODY: ${{ secrets.DAST_AUTH_BODY }}
-          DAST_WEBHOOK_URL: ${{ secrets.DAST_WEBHOOK_URL }}
-        run: |
-          python /opt/proxyhunter/scripts/cli.py dast "$TARGET_URL" \
-            --auth-url "$TARGET_URL/api/auth/token" \
-            --auth-body "$DAST_AUTH_BODY" \
-            --auth-token-path access_token \
-            --workers 4 \
-            --ignore-file .proxyhunter-ignore.json \
-            --project reports/dast.pxh \
-            --report-md reports/dast.md \
-            --sarif reports/dast.sarif \
-            --junit reports/dast-junit.xml \
-            --webhook-url "$DAST_WEBHOOK_URL" \
-            --fail-on High
-
-      - name: Validar Política RBAC
-        env:
-          PYTHONPATH: /opt/proxyhunter
-        run: |
-          python /opt/proxyhunter/scripts/cli.py check rbac \
-            --policy-file security/rbac_policy.json \
-            --report-md reports/rbac.md
-
-      - name: Publicar SARIF no GitHub Code Scanning
+      - name: Publicar SARIF do ProxyHunter no GitHub Code Scanning
         if: always()
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: reports/dast.sarif
 
-      - name: Salvar artefatos (.pxh / .md / JUnit)
+      - name: Salvar relatórios como artefato
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: proxyhunter-reports
           path: reports/
+
+      - name: Encerrar container efêmero
+        if: always()
+        run: docker rm -f app-demo || true

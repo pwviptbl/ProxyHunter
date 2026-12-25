@@ -23,5 +23,5 @@ RUN useradd --create-home --shell /bin/bash proxyhunter \
 
 USER proxyhunter
 
-ENTRYPOINT ["python", "scripts/cli.py"]
+ENTRYPOINT ["python", "/app/scripts/cli.py"]
 CMD ["--help"]

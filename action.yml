@@ -1,0 +1,212 @@
+name: "ProxyHunter DAST"
+description: "Executa pipeline DAST do ProxyHunter (discovery, passivo, postura CORS/artefatos/GraphQL, ativo, SARIF/JUnit/Markdown e gate --fail-on)."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target-url:
+    description: "URL alvo da aplicação em execução (ex.: http://127.0.0.1:5050)"
+    required: true
+  mode:
+    description: "Modo de execução: 'python' (usa o código da Action direto no runner) ou 'docker' (usa imagem GHCR com --network host)"
+    required: false
+    default: "python"
+  image:
+    description: "Imagem Docker usada quando mode='docker'"
+    required: false
+    default: "ghcr.io/pwviptbl/proxyhunter:latest"
+  depth:
+    description: "Profundidade máxima do crawl"
+    required: false
+    default: "2"
+  max-pages:
+    description: "Máximo de páginas GET a visitar"
+    required: false
+    default: "50"
+  max-forms:
+    description: "Máximo de formulários a submeter"
+    required: false
+    default: "50"
+  workers:
+    description: "Número de workers paralelos no scan ativo"
+    required: false
+    default: "2"
+  browser:
+    description: "Usar Playwright/Chromium para SPAs ('true' ou 'false')"
+    required: false
+    default: "false"
+  no-active:
+    description: "Executar apenas discovery + passivo + postura ('true' ou 'false')"
+    required: false
+    default: "false"
+  no-posture:
+    description: "Desativar verificações de postura CORS/artefatos/TRACE/GraphQL ('true' ou 'false')"
+    required: false
+    default: "false"
+  api-spec:
+    description: "Caminho opcional para spec OpenAPI/Swagger/Postman"
+    required: false
+    default: ""
+  graphql-url:
+    description: "Endpoint GraphQL opcional para verificação de postura"
+    required: false
+    default: ""
+  auth-url:
+    description: "URL POST opcional para autenticação prévia"
+    required: false
+    default: ""
+  auth-body:
+    description: "Corpo JSON ou form enviado para auth-url"
+    required: false
+    default: ""
+  auth-token-path:
+    description: "Caminho JSON do token retornado por auth-url"
+    required: false
+    default: "access_token"
+  cookie:
+    description: "Cookie extra opcional (ex.: session=abc)"
+    required: false
+    default: ""
+  header:
+    description: "Header extra opcional (ex.: Authorization: Bearer ...)"
+    required: false
+    default: ""
+  ignore-file:
+    description: "Caminho opcional para .proxyhunter-ignore.json"
+    required: false
+    default: ""
+  plugins-dir:
+    description: "Diretório opcional de plugins passivos"
+    required: false
+    default: ""
+  project:
+    description: "Caminho opcional para salvar projeto SQLite (.pxh)"
+    required: false
+    default: ""
+  report-md:
+    description: "Caminho do relatório Markdown"
+    required: false
+    default: "reports/proxyhunter-dast.md"
+  sarif:
+    description: "Caminho do relatório SARIF 2.1.0"
+    required: false
+    default: "reports/proxyhunter-dast.sarif"
+  junit:
+    description: "Caminho opcional do relatório JUnit XML"
+    required: false
+    default: ""
+  webhook-url:
+    description: "Webhook opcional (Slack/Discord/genérico)"
+    required: false
+    default: ""
+  fail-on:
+    description: "Severidade mínima para falhar o job (Critical, High, Medium, Low, Info, None)"
+    required: false
+    default: "High"
+  step-summary:
+    description: "Publica o relatório Markdown no GitHub Job Summary ('true' ou 'false')"
+    required: false
+    default: "true"
+
+outputs:
+  report-md:
+    description: "Caminho do relatório Markdown gerado"
+    value: ${{ inputs.report-md }}
+  sarif:
+    description: "Caminho do arquivo SARIF 2.1.0 gerado"
+    value: ${{ inputs.sarif }}
+  junit:
+    description: "Caminho do arquivo JUnit XML gerado"
+    value: ${{ inputs.junit }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run ProxyHunter DAST
+      shell: bash
+      env:
+        PXH_MODE: ${{ inputs.mode }}
+        PXH_IMAGE: ${{ inputs.image }}
+        PXH_TARGET_URL: ${{ inputs.target-url }}
+        PXH_DEPTH: ${{ inputs.depth }}
+        PXH_MAX_PAGES: ${{ inputs.max-pages }}
+        PXH_MAX_FORMS: ${{ inputs.max-forms }}
+        PXH_WORKERS: ${{ inputs.workers }}
+        PXH_BROWSER: ${{ inputs.browser }}
+        PXH_NO_ACTIVE: ${{ inputs.no-active }}
+        PXH_NO_POSTURE: ${{ inputs.no-posture }}
+        PXH_API_SPEC: ${{ inputs.api-spec }}
+        PXH_GRAPHQL_URL: ${{ inputs.graphql-url }}
+        PXH_AUTH_URL: ${{ inputs.auth-url }}
+        PXH_AUTH_BODY: ${{ inputs.auth-body }}
+        PXH_AUTH_TOKEN_PATH: ${{ inputs.auth-token-path }}
+        PXH_COOKIE: ${{ inputs.cookie }}
+        PXH_HEADER: ${{ inputs.header }}
+        PXH_IGNORE_FILE: ${{ inputs.ignore-file }}
+        PXH_PLUGINS_DIR: ${{ inputs.plugins-dir }}
+        PXH_PROJECT: ${{ inputs.project }}
+        PXH_REPORT_MD: ${{ inputs.report-md }}
+        PXH_SARIF: ${{ inputs.sarif }}
+        PXH_JUNIT: ${{ inputs.junit }}
+        PXH_WEBHOOK_URL: ${{ inputs.webhook-url }}
+        PXH_FAIL_ON: ${{ inputs.fail-on }}
+        PXH_STEP_SUMMARY: ${{ inputs.step-summary }}
+      run: |
+        set -euo pipefail
+
+        ARGS=(
+          dast "$PXH_TARGET_URL"
+          --depth "$PXH_DEPTH"
+          --max-pages "$PXH_MAX_PAGES"
+          --max-forms "$PXH_MAX_FORMS"
+          --workers "$PXH_WORKERS"
+          --fail-on "$PXH_FAIL_ON"
+        )
+
+        [ "$PXH_BROWSER" = "true" ] && ARGS+=(--browser)
+        [ "$PXH_NO_ACTIVE" = "true" ] && ARGS+=(--no-active)
+        [ "$PXH_NO_POSTURE" = "true" ] && ARGS+=(--no-posture)
+        [ -n "$PXH_API_SPEC" ] && ARGS+=(--api-spec "$PXH_API_SPEC")
+        [ -n "$PXH_GRAPHQL_URL" ] && ARGS+=(--graphql-url "$PXH_GRAPHQL_URL")
+        [ -n "$PXH_AUTH_URL" ] && ARGS+=(--auth-url "$PXH_AUTH_URL" --auth-token-path "$PXH_AUTH_TOKEN_PATH")
+        [ -n "$PXH_AUTH_BODY" ] && ARGS+=(--auth-body "$PXH_AUTH_BODY")
+        [ -n "$PXH_COOKIE" ] && ARGS+=(--cookie "$PXH_COOKIE")
+        [ -n "$PXH_HEADER" ] && ARGS+=(--header "$PXH_HEADER")
+        [ -n "$PXH_IGNORE_FILE" ] && ARGS+=(--ignore-file "$PXH_IGNORE_FILE")
+        [ -n "$PXH_PLUGINS_DIR" ] && ARGS+=(--plugins-dir "$PXH_PLUGINS_DIR")
+        [ -n "$PXH_PROJECT" ] && ARGS+=(--project "$PXH_PROJECT")
+        [ -n "$PXH_REPORT_MD" ] && ARGS+=(--report-md "$PXH_REPORT_MD")
+        [ -n "$PXH_SARIF" ] && ARGS+=(--sarif "$PXH_SARIF")
+        [ -n "$PXH_JUNIT" ] && ARGS+=(--junit "$PXH_JUNIT")
+        [ -n "$PXH_WEBHOOK_URL" ] && ARGS+=(--webhook-url "$PXH_WEBHOOK_URL")
+
+        EXIT_CODE=0
+        if [ "$PXH_MODE" = "docker" ]; then
+          docker run --rm --network host \
+            -u "$(id -u):$(id -g)" \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            -w /workspace \
+            "$PXH_IMAGE" "${ARGS[@]}" || EXIT_CODE=$?
+        else
+          VENV_DIR="${RUNNER_TEMP}/proxyhunter-venv"
+          if [ ! -x "${VENV_DIR}/bin/python" ]; then
+            python3 -m venv "$VENV_DIR"
+            "${VENV_DIR}/bin/pip" install --quiet --upgrade pip
+            grep -v -iE '^(PySide6|playwright)' "${{ github.action_path }}/config/requirements.txt" > "${RUNNER_TEMP}/pxh-req.txt"
+            "${VENV_DIR}/bin/pip" install --quiet -r "${RUNNER_TEMP}/pxh-req.txt"
+            if [ "$PXH_BROWSER" = "true" ]; then
+              "${VENV_DIR}/bin/pip" install --quiet playwright
+              "${VENV_DIR}/bin/python" -m playwright install chromium
+            fi
+          fi
+          PYTHONPATH="${{ github.action_path }}" \
+            PROXYHUNTER_LOG_FILE="${RUNNER_TEMP}/proxyhunter.log" \
+            "${VENV_DIR}/bin/python" "${{ github.action_path }}/scripts/cli.py" "${ARGS[@]}" || EXIT_CODE=$?
+        fi
+
+        if [ "$PXH_STEP_SUMMARY" = "true" ] && [ -n "$PXH_REPORT_MD" ] && [ -f "$PXH_REPORT_MD" ]; then
+          cat "$PXH_REPORT_MD" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        exit "$EXIT_CODE"

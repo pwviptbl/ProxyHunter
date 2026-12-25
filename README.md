@@ -803,14 +803,40 @@ proxyhunter --help
 proxyhunter check health
 ```
 
-### Execução headless com Docker
+### Execução headless com Docker (GHCR ou build local)
 
 ```bash
+# Usando a imagem publicada automaticamente no GitHub Container Registry (GHCR)
+docker run --rm ghcr.io/pwviptbl/proxyhunter:latest --help
+
+docker run --rm --network host \
+  -u "$(id -u):$(id -g)" \
+  -v "$(pwd)/reports:/workspace" -w /workspace \
+  ghcr.io/pwviptbl/proxyhunter:latest \
+  dast http://127.0.0.1:5050 --report-md dast.md --sarif dast.sarif --fail-on High
+
+# Ou build local a partir do repositório
 docker build -t proxyhunter .
-docker run --rm proxyhunter --help
-docker run --rm --network host -v "$(pwd)/reports:/app/reports" proxyhunter \
-  dast http://127.0.0.1:5050 --report-md /app/reports/dast.md --sarif /app/reports/dast.sarif
+docker run --rm proxyhunter check health
 ```
+
+### Uso como GitHub Action nativa (`action.yml`)
+
+Qualquer repositório no GitHub pode acionar o ProxyHunter DAST direto após subir a aplicação no runner (publicando o resumo automaticamente no **Job Summary** e gerando **SARIF 2.1.0** para o GitHub Code Scanning):
+
+```yaml
+- name: ProxyHunter DAST
+  uses: pwviptbl/ProxyHunter@main
+  with:
+    target-url: http://127.0.0.1:5050
+    mode: python # ou 'docker' para usar ghcr.io/pwviptbl/proxyhunter:latest
+    workers: "4"
+    report-md: reports/dast.md
+    sarif: reports/dast.sarif
+    fail-on: High
+```
+
+Veja os templates completos com **Gitleaks + Semgrep + Trivy + ProxyHunter** em [examples/ci/github-actions-devsecops.yml](examples/ci/github-actions-devsecops.yml) e [examples/ci/gitlab-ci-devsecops.yml](examples/ci/gitlab-ci-devsecops.yml).
 
 ## Contribuindo e Segurança
 
