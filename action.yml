@@ -202,6 +202,7 @@ runs:
           fi
           PYTHONPATH="${{ github.action_path }}" \
             PROXYHUNTER_LOG_FILE="${RUNNER_TEMP}/proxyhunter.log" \
+            PROXYHUNTER_DB_PATH="${RUNNER_TEMP}/proxyhunter-target.db" \
             "${VENV_DIR}/bin/python" "${{ github.action_path }}/scripts/cli.py" "${ARGS[@]}" || EXIT_CODE=$?
         fi
 

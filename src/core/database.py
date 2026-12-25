@@ -2,18 +2,41 @@ import sqlite3
 import json
 import hashlib
 import os
+import tempfile
+from pathlib import Path
 from urllib.parse import urlparse
 import threading
 
 class DatabaseManager:
-    def __init__(self, db_path='data/target.db'):
-        self.db_path = db_path
-        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
-        # Permite uso seguro entre threads do proxy e da UI
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+    def __init__(self, db_path=None):
+        if db_path is None:
+            db_path = os.getenv("PROXYHUNTER_DB_PATH", "data/target.db")
+        self.db_path = str(db_path)
+        self.conn = self._open_connection(self.db_path)
         self.conn.row_factory = sqlite3.Row
         self.lock = threading.Lock()
         self._initialize_db()
+
+    def _open_connection(self, requested_path: str) -> sqlite3.Connection:
+        uid_suffix = getattr(os, "getuid", lambda: "cli")()
+        candidates = [
+            requested_path,
+            str(Path(tempfile.gettempdir()) / f"proxyhunter-target-{uid_suffix}.db"),
+            ":memory:",
+        ]
+        last_err = None
+        for candidate in candidates:
+            try:
+                if candidate != ":memory:":
+                    parent = os.path.dirname(candidate)
+                    if parent:
+                        os.makedirs(parent, exist_ok=True)
+                conn = sqlite3.connect(candidate, check_same_thread=False)
+                self.db_path = candidate
+                return conn
+            except (OSError, sqlite3.OperationalError) as exc:
+                last_err = exc
+        raise last_err
 
     def _initialize_db(self):
         cursor = self.conn.cursor()

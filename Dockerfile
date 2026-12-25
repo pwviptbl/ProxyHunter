@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
     PROXYHUNTER_LOG_DIR=/tmp \
-    PROXYHUNTER_LOG_FILE=/tmp/proxyhunter.log
+    PROXYHUNTER_LOG_FILE=/tmp/proxyhunter.log \
+    PROXYHUNTER_DB_PATH=/tmp/proxyhunter-target.db
 
 WORKDIR /app
 
