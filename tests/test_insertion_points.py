@@ -135,6 +135,26 @@ class InsertionPointsTest(unittest.TestCase):
         body_points = [p for p in derive_injection_points_for_modules(req) if p["location"].startswith("BODY")]
         self.assertEqual(body_points, [])
 
+    def test_excludes_browser_transport_headers_from_injection_points(self):
+        req = {
+            "id": 4,
+            "method": "POST",
+            "url": "http://127.0.0.1:5050/login",
+            "headers": {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Upgrade-Insecure-Requests": "1",
+                "Priority": "u=0, i",
+                "X-Custom-Header": "keep-me",
+            },
+            "body": "username=admin&password=123",
+        }
+        header_names = {
+            p["parameter_name"]
+            for p in derive_injection_points_for_modules(req)
+            if p["location"] == "HEADER"
+        }
+        self.assertEqual(header_names, {"X-Custom-Header"})
+
 
 if __name__ == "__main__":
     unittest.main()

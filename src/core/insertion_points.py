@@ -50,9 +50,11 @@ PATH_PARAM_KEYWORDS = (
 )
 
 EXCLUDED_INJECTION_HEADERS = {
-    "content-length", "host", "connection", "accept", "accept-encoding",
+    "content-length", "content-type", "host", "connection", "accept", "accept-encoding",
     "accept-language", "user-agent", "cache-control", "pragma",
     "authorization", "cookie", "referer", "origin", "proxy-connection",
+    "upgrade-insecure-requests", "priority", "dnt", "te", "upgrade",
+    "if-modified-since", "if-none-match", "sec-gpc", "sec-purpose",
     "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user",
     "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform",
 }

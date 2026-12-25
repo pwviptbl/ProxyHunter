@@ -81,7 +81,8 @@ class ActiveScanner:
         self.sql_error_patterns = [
             r"(?i)sql\s+syntax", r"(?i)mysql_fetch", r"(?i)unclosed\s+quotation\s+mark",
             r"(?i)quoted\s+string\s+not\s+properly\s+terminated", r"(?i)ora-\d{5}",
-            r"(?i)postgresql.*error", r"(?i)microsoft\s+sql\s+server", r"(?i)odbc\s+driver"
+            r"(?i)postgresql.*error", r"(?i)microsoft\s+sql\s+server", r"(?i)odbc\s+driver",
+            r"(?i)sqlite.*error", r"(?i)unrecognized\s+token:",
         ]
         
         # Configura TOR se necessário
@@ -1221,6 +1222,26 @@ class ActiveScanner:
                         'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
                         'description': f"Bypass de autenticação com SQL Injection bem-sucedido no parâmetro '{point['name']}'.",
                         'evidence': f"Payload '{login_payload}' resultou em um redirecionamento (Status: {payload_response.status_code}), enquanto um usuário inválido não redirecionou (Status: {original_response.status_code}).",
+                    }
+                    vulnerabilities.append(vuln)
+                    log.critical(f"SQL Injection de Auth Bypass detectado em {base_request['url']} no parâmetro {point['name']}")
+                    return vulnerabilities
+
+                # Condição de sucesso 1b: resposta original falhou com 401/403 e payload retornou 200 OK.
+                if original_response.status_code in (401, 403) and payload_response.status_code == 200:
+                    vuln = {
+                        'type': 'SQL Injection (Authentication Bypass)',
+                        'severity': 'Critical',
+                        'source': 'Active',
+                        'url': base_request['url'],
+                        'method': base_request['method'],
+                        'parameter': point['name'],
+                        'location': 'QUERY' if point.get('type') == 'url' else 'BODY',
+                        'description': f"Bypass de autenticação com SQL Injection bem-sucedido no parâmetro '{point['name']}'.",
+                        'evidence': (
+                            f"Payload '{login_payload}' retornou HTTP 200 OK enquanto credenciais inválidas "
+                            f"retornaram HTTP {original_response.status_code}."
+                        ),
                     }
                     vulnerabilities.append(vuln)
                     log.critical(f"SQL Injection de Auth Bypass detectado em {base_request['url']} no parâmetro {point['name']}")
