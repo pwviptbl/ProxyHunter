@@ -6,6 +6,7 @@ from PySide6.QtGui import QBrush, QColor
 
 from src.core.history import RequestHistory
 from src.core.active_scanner import ActiveScanner
+from src.core.campaign import build_campaign, campaign_routes
 from src.core.logger_config import log
 
 
@@ -97,11 +98,21 @@ class ScannerTab(QWidget):
     def _setup_active_scanner_section(self, layout):
         active_group = QGroupBox("Scanner Ativo")
         active_layout = QHBoxLayout()
-        info_label = QLabel("Selecione uma requisição no Histórico e clique em 'Escanear Ativamente' para testar.")
-        info_label.setStyleSheet("color: blue;")
-        active_layout.addWidget(info_label)
-        self.active_scan_status = QLabel("")
-        self.active_scan_status.setStyleSheet("color: green;")
+
+        self.scan_history_btn = QPushButton("Escanear Histórico Capturado")
+        self.scan_history_btn.setToolTip(
+            "Filtra recursos estáticos e duplicatas do histórico navegado (respeitando o filtro de Domínio abaixo) e executa scan ativo em lote."
+        )
+        self.scan_history_btn.clicked.connect(self.scan_captured_history)
+        active_layout.addWidget(self.scan_history_btn)
+
+        self.stop_queue_btn = QPushButton("Parar Fila")
+        self.stop_queue_btn.setToolTip("Interrompe o scan ativo atual e limpa a fila pendente.")
+        self.stop_queue_btn.clicked.connect(self.stop_active_scan)
+        active_layout.addWidget(self.stop_queue_btn)
+
+        self.active_scan_status = QLabel("Navegue pelo proxy e clique em 'Escanear Histórico Capturado', ou clique com botão direito em uma requisição.")
+        self.active_scan_status.setStyleSheet("color: #6ea8fe;")
         active_layout.addWidget(self.active_scan_status)
         active_layout.addStretch()
         active_group.setLayout(active_layout)
@@ -158,6 +169,7 @@ class ScannerTab(QWidget):
         header = self.vuln_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch) # URL
+        self.vuln_table.setColumnWidth(3, 220) # Tipo
         selection_model = self.vuln_table.selectionModel()
         selection_model.selectionChanged.connect(self._on_selection_changed)
         table_layout.addWidget(self.vuln_table)
@@ -187,6 +199,44 @@ class ScannerTab(QWidget):
         details_layout.addWidget(self.details_tabs_widget)
         details_group.setLayout(details_layout)
         parent.addWidget(details_group)
+
+    def start_batch_scan(self, entries: list, scope=None, label: str = "Histórico", interactive: bool = True) -> int:
+        """Filtra rotas testáveis únicas (ignorando JS/CSS/imagens) e enfileira no scanner ativo."""
+        campaign = build_campaign(entries or [], name=label, scope=scope or [])
+        routes = campaign_routes(campaign)
+        if not routes:
+            if interactive:
+                QMessageBox.information(
+                    self,
+                    "Scanner Ativo",
+                    "Nenhuma rota testável encontrada (com parâmetros na URL ou corpo POST/PUT/PATCH) nas entradas selecionadas.",
+                )
+            return 0
+
+        for route in routes:
+            meta = route.get("campaign_metadata") or {}
+            source_id = meta.get("source_history_id") or route.get("id")
+            entry_for_scan = {
+                "id": source_id,
+                "method": route.get("method"),
+                "url": route.get("url"),
+                "request_headers": route.get("request_headers") or route.get("headers") or {},
+                "request_body": route.get("request_body") or route.get("body") or "",
+            }
+            self.start_scan_from_request(entry_for_scan)
+
+        self.set_active_scan_status(
+            f"{len(routes)} rota(s) testável(is) em fila ({label}).",
+            "blue",
+        )
+        return len(routes)
+
+    def scan_captured_history(self) -> int:
+        """Escaneia em lote todas as rotas testáveis capturadas no histórico (filtrando por domínio, se preenchido)."""
+        entries = self.history_manager.get_persisted_history()
+        raw_domain = self.domain_filter.text().strip() if hasattr(self, "domain_filter") else ""
+        scope = [part.strip() for part in raw_domain.split(",") if part.strip()] if raw_domain else None
+        return self.start_batch_scan(entries, scope=scope, label="Histórico Capturado", interactive=True)
 
     def start_scan_from_request(self, entry: dict):
         """Slot público para iniciar um scan ativo a partir de um sinal externo."""
@@ -334,11 +384,19 @@ class ScannerTab(QWidget):
         self.count_label.setText(f"Total: {count} vulnerabilidade(s)")
 
     def set_active_scan_status(self, status: str, color: str = "green"):
+        palette_map = {
+            "blue": "#6ea8fe",
+            "green": "#51cf66",
+            "orange": "#ffa94d",
+            "red": "#ff6b6b",
+        }
+        resolved = palette_map.get(color, color)
         self.active_scan_status.setText(status)
-        self.active_scan_status.setStyleSheet(f"color: {color};")
+        self.active_scan_status.setStyleSheet(f"color: {resolved};")
 
     def stop_active_scan(self):
-        """Finaliza o scan ativo antes de encerrar a aplicação."""
+        """Finaliza o scan ativo e limpa a fila pendente."""
+        self.scan_queue.clear()
         if self.scan_worker and self.scan_worker.isRunning():
             log.info("Aguardando finalização do scan ativo...")
             self.scan_worker.requestInterruption()
@@ -347,6 +405,7 @@ class ScannerTab(QWidget):
                 log.warning("Scan ativo ainda em execução. Forçando encerramento.")
                 self.scan_worker.terminate()
                 self.scan_worker.wait(1000)
+        self.set_active_scan_status("Fila de scans interrompida.", "orange")
 
 
 class VulnerabilityTableModel(QAbstractTableModel):

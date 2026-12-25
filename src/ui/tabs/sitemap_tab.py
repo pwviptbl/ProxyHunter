@@ -37,6 +37,7 @@ class SiteMapTab(QWidget):
     send_to_repeater_requested = Signal(dict)
     send_to_attacker_requested = Signal(dict)
     scan_requested = Signal(dict)
+    batch_scan_requested = Signal(list, str)
 
     def __init__(
         self,
@@ -70,6 +71,13 @@ class SiteMapTab(QWidget):
         refresh_btn.clicked.connect(self.refresh_sitemap)
         top_bar.addWidget(refresh_btn)
 
+        scan_branch_btn = QPushButton("Escanear Ramo Selecionado")
+        scan_branch_btn.setToolTip(
+            "Envia todas as rotas testáveis do host ou pasta selecionada na árvore para o Scanner Ativo."
+        )
+        scan_branch_btn.clicked.connect(self._scan_selected_tree_node)
+        top_bar.addWidget(scan_branch_btn)
+
         self.stats_label = QLabel("Hosts: 0 | Endpoints: 0 | Reqs: 0 | Achados: 0")
         top_bar.addWidget(self.stats_label)
         main_layout.addLayout(top_bar)
@@ -89,6 +97,8 @@ class SiteMapTab(QWidget):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.itemSelectionChanged.connect(self._on_tree_selection_changed)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_tree_context_menu)
         tree_layout.addWidget(self.tree)
         h_splitter.addWidget(tree_group)
 
@@ -281,6 +291,30 @@ class SiteMapTab(QWidget):
             self.requests_table.setItem(row, 3, QTableWidgetItem(str(entry.get("url", ""))))
             vulns = entry.get("vulnerabilities") or []
             self.requests_table.setItem(row, 4, QTableWidgetItem(str(len(vulns))))
+
+    def _scan_selected_tree_node(self) -> None:
+        items = self.tree.selectedItems()
+        if not items:
+            QMessageBox.information(self, "Site Map", "Selecione um host ou pasta na árvore primeiro.")
+            return
+        meta = items[0].data(0, Qt.ItemDataRole.UserRole) or {}
+        req_ids = meta.get("subtree_request_ids") or meta.get("request_ids") or []
+        entries = [self._entries_by_id[rid] for rid in req_ids if rid in self._entries_by_id]
+        label = meta.get("host_key", "Site Map")
+        if not meta.get("is_host") and meta.get("full_path"):
+            label = f"{label}{meta['full_path']}"
+        self.batch_scan_requested.emit(entries, f"Site Map ({label})")
+
+    def _show_tree_context_menu(self, pos) -> None:
+        item = self.tree.itemAt(pos)
+        if not item:
+            return
+        self.tree.setCurrentItem(item)
+        menu = QMenu(self)
+        act_scan_branch = QAction("Escanear Ativamente este Host/Ramo", self)
+        act_scan_branch.triggered.connect(self._scan_selected_tree_node)
+        menu.addAction(act_scan_branch)
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _selected_request_entry(self) -> Optional[Dict[str, Any]]:
         row = self.requests_table.currentRow()

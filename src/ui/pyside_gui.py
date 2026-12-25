@@ -312,7 +312,7 @@ class ProxyGUI(QMainWindow):
         self.session_tab = SessionTab(self.config, self.cookie_manager)
         self.session_tab.rate_limit_updated.connect(self._on_rate_limit_updated)
         self.session_tab.session_handler_updated.connect(self._on_session_handler_updated)
-        add_tab(self.session_tab, "Sessão & Rate-Limit")
+        add_tab(self.session_tab, "Sessão && Rate-Limit")
         
         # Cria e adiciona a aba do Scanner
         self.scanner_tab = ScannerTab(self.history, self.active_scanner)
@@ -338,7 +338,15 @@ class ProxyGUI(QMainWindow):
 
         # Conecta os sinais entre as abas após todas terem sido criadas
         self.history_tab.scan_requested.connect(self.scanner_tab.start_scan_from_request)
+        self.history_tab.batch_scan_requested.connect(self._start_batch_scan_and_focus)
         self.sitemap_tab.scan_requested.connect(self.scanner_tab.start_scan_from_request)
+        self.sitemap_tab.batch_scan_requested.connect(self._start_batch_scan_and_focus)
+
+    def _start_batch_scan_and_focus(self, entries: list, label: str):
+        """Enfileira rotas testáveis no Scanner Ativo e abre a aba Scanner."""
+        queued = self.scanner_tab.start_batch_scan(entries, label=label, interactive=True)
+        if queued > 0:
+            self._show_tab(self.scanner_tab)
 
     def _show_tab(self, widget: QWidget):
         """Exibe a aba correta mesmo quando está envolvida por QScrollArea."""

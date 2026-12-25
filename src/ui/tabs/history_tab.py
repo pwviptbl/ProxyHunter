@@ -15,6 +15,7 @@ class HistoryTab(QWidget):
     send_to_attacker_requested = Signal(dict)
     send_to_jwt_editor_requested = Signal(str, dict) # token, entry
     scan_requested = Signal(dict)
+    batch_scan_requested = Signal(list, str)
     set_comparator_request_1_requested = Signal(dict)
     set_comparator_request_2_requested = Signal(dict)
     add_host_to_scope_requested = Signal(str)
@@ -73,6 +74,13 @@ class HistoryTab(QWidget):
         apply_button = QPushButton("Aplicar Filtros")
         apply_button.clicked.connect(self._apply_filters)
         filter_layout.addWidget(apply_button)
+
+        scan_filtered_button = QPushButton("Escanear Filtradas (Ativo)")
+        scan_filtered_button.setToolTip(
+            "Envia todas as rotas testáveis visíveis no histórico atual para o Scanner Ativo (ignorando estáticos e duplicatas)."
+        )
+        scan_filtered_button.clicked.connect(self._scan_filtered_entries)
+        filter_layout.addWidget(scan_filtered_button)
 
         clear_button = QPushButton("Limpar Histórico")
         clear_button.clicked.connect(self._confirm_clear_history)
@@ -193,6 +201,17 @@ class HistoryTab(QWidget):
         menu.addAction(add_to_filter_action)
 
         menu.exec_(self.history_table.viewport().mapToGlobal(pos))
+
+    def _scan_filtered_entries(self):
+        """Coleta as requisições atualmente visíveis no filtro e dispara scan ativo em lote."""
+        visible_entries = []
+        for row in range(self.proxy_model.rowCount()):
+            proxy_idx = self.proxy_model.index(row, 0)
+            source_idx = self.proxy_model.mapToSource(proxy_idx)
+            entry = self.history_model.get_entry(source_idx.row())
+            if entry:
+                visible_entries.append(entry)
+        self.batch_scan_requested.emit(visible_entries, "Histórico Filtrado")
 
     def _add_to_filter(self, entry: dict):
         """Adiciona o host da entrada ao filtro de domínio."""

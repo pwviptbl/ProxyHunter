@@ -141,18 +141,18 @@ def get_insertion_points(
     """Extrai pontos de inserção (query string, form urlencoded e multipart) de um request."""
     points: List[Dict[str, Any]] = []
     parsed_url = urlparse(request["url"])
-    query_params = parse_qs(parsed_url.query)
+    query_params = parse_qs(parsed_url.query, keep_blank_values=True)
     for name, values in query_params.items():
         for value in values:
             if not should_skip_param(name, control_names):
                 points.append({"type": "url", "name": name, "value": value})
 
     headers = {k.lower(): v for k, v in request.get("headers", {}).items()}
-    content_type = headers.get("content-type", "")
+    content_type = str(headers.get("content-type", "")).lower()
 
     if "application/x-www-form-urlencoded" in content_type:
         if request.get("body"):
-            body_params = parse_qs(request["body"])
+            body_params = parse_qs(request["body"], keep_blank_values=True)
             for name, values in body_params.items():
                 for value in values:
                     if not should_skip_param(name, control_names):

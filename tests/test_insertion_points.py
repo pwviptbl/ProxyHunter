@@ -107,6 +107,22 @@ class InsertionPointsTest(unittest.TestCase):
         self.assertEqual(headers["Cookie"], "a=1")
         self.assertEqual(node["request_body_blob"], b'{"k":"v"}')
 
+    def test_get_insertion_points_preserves_blank_query_and_form_values(self):
+        req = {
+            "url": "http://127.0.0.1:5050/login?next=",
+            "headers": {"Content-Type": "Application/X-WWW-Form-Urlencoded"},
+            "body": "_csrf_token=tok123&username=&password=",
+        }
+        points = get_insertion_points(req)
+        self.assertEqual(
+            points,
+            [
+                {"type": "url", "name": "next", "value": ""},
+                {"type": "body", "name": "username", "value": ""},
+                {"type": "body", "name": "password", "value": ""},
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
