@@ -116,6 +116,12 @@ class SarifExporterTest(unittest.TestCase):
         self.assertEqual(len(run["results"]), 2)
         self.assertEqual(run["results"][0]["level"], "error")
         self.assertEqual(run["results"][1]["level"], "note")
+        artifact_uri = run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        self.assertFalse(artifact_uri.startswith("http"))
+        self.assertEqual(artifact_uri, "dast/search")
+        self.assertEqual(run["results"][0]["properties"]["url"], "https://alvo.local/search?q=1")
+        self.assertIn("primaryLocationLineHash", run["results"][0]["partialFingerprints"])
+        self.assertEqual(run["tool"]["driver"]["rules"][0]["properties"]["security-severity"], "9.5")
 
         with tempfile.TemporaryDirectory() as directory:
             out_path = os.path.join(directory, "nested", "findings.sarif")
