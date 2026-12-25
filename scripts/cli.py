@@ -13,7 +13,6 @@ sys.path.insert(0, project_root)
 
 from src.core.config import InterceptConfig
 from src.core.auto_navigator import AutoNavigator, PlaywrightAutoNavigator
-from src.core.agent import AutonomousAgent, LLMConfig
 
 
 @click.group()
@@ -761,6 +760,18 @@ def agent_navigate(url, objective, username, password, headful):
     # Resolve configurações do agente
     max_steps = ai_config.get("max_steps", 50)
     
+    try:
+        from src.core.agent import AutonomousAgent, LLMConfig
+    except ImportError as exc:
+        click.echo(
+            click.style(
+                f"❌ Dependência opcional ausente para o comando 'agent' (instale playwright): {exc}",
+                fg="red",
+            ),
+            err=True,
+        )
+        sys.exit(1)
+
     # Configura LLM
     llm_config = LLMConfig(
         provider=provider,
