@@ -2,7 +2,8 @@ import re
 from PySide6.QtCore import QAbstractTableModel, Qt, Signal, QSortFilterProxyModel, QModelIndex
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLabel, QLineEdit,
                                QGroupBox, QHBoxLayout, QTableView, QAbstractItemView,
-                               QTextEdit, QTabWidget, QSplitter, QComboBox, QHeaderView, QMessageBox, QMenu, QCheckBox)
+                               QTextEdit, QTabWidget, QSplitter, QComboBox, QHeaderView, QMessageBox,
+                               QMenu, QCheckBox, QInputDialog)
 from PySide6.QtGui import QAction, QCursor
 from urllib.parse import urlparse
 
@@ -203,14 +204,50 @@ class HistoryTab(QWidget):
         menu.exec_(self.history_table.viewport().mapToGlobal(pos))
 
     def _scan_filtered_entries(self):
-        """Coleta as requisições atualmente visíveis no filtro e dispara scan ativo em lote."""
+        """Coleta as requisições visíveis no filtro e dispara scan ativo em lote (com trava de host alvo)."""
         visible_entries = []
+        hosts = []
+        seen_hosts = set()
         for row in range(self.proxy_model.rowCount()):
             proxy_idx = self.proxy_model.index(row, 0)
             source_idx = self.proxy_model.mapToSource(proxy_idx)
             entry = self.history_model.get_entry(source_idx.row())
             if entry:
                 visible_entries.append(entry)
+                url = str(entry.get("url") or "")
+                parsed = urlparse(url) if url else None
+                host = (parsed.netloc if parsed and parsed.netloc else str(entry.get("host") or "")).strip().lower()
+                if host and host not in seen_hosts:
+                    seen_hosts.add(host)
+                    hosts.append(host)
+
+        if not visible_entries:
+            QMessageBox.information(self, "Histórico", "Nenhuma requisição visível para escanear.")
+            return
+
+        # Se há múltiplos hosts e nenhum filtro de domínio/escopo ativo, pede confirmação do host alvo
+        if len(hosts) > 1 and not self.domain_filter.text().strip() and not self.scope_filter_checkbox.isChecked():
+            hosts.sort(key=lambda h: (0 if h.startswith(("127.0.0.1", "localhost")) else 1, h))
+            selected_host, ok = QInputDialog.getItem(
+                self,
+                "Selecionar Host Alvo",
+                "Há múltiplos hosts visíveis no histórico.\n"
+                "Escolha o host autorizado que deseja escanear (evita tráfego de fundo do navegador):",
+                hosts,
+                0,
+                False,
+            )
+            if not ok or not selected_host:
+                return
+            visible_entries = [
+                e for e in visible_entries
+                if selected_host in (str(e.get("url") or "").lower(), (urlparse(str(e.get("url") or "")).netloc or "").lower(), str(e.get("host") or "").lower())
+            ]
+            self.domain_filter.setText(selected_host)
+            self._apply_filters()
+            self.batch_scan_requested.emit(visible_entries, f"Histórico ({selected_host})")
+            return
+
         self.batch_scan_requested.emit(visible_entries, "Histórico Filtrado")
 
     def _add_to_filter(self, entry: dict):

@@ -123,6 +123,18 @@ class InsertionPointsTest(unittest.TestCase):
             ],
         )
 
+    def test_ignores_omitted_binary_placeholder_body(self):
+        req = {
+            "id": 3,
+            "method": "POST",
+            "url": "http://127.0.0.1:5050/upload",
+            "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+            "body": "[conteudo binario omitido: 1 bytes, content-type: application/x-www-form-urlencoded]",
+        }
+        self.assertEqual(get_insertion_points(req), [])
+        body_points = [p for p in derive_injection_points_for_modules(req) if p["location"].startswith("BODY")]
+        self.assertEqual(body_points, [])
+
 
 if __name__ == "__main__":
     unittest.main()

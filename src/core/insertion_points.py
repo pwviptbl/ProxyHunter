@@ -150,9 +150,14 @@ def get_insertion_points(
     headers = {k.lower(): v for k, v in request.get("headers", {}).items()}
     content_type = str(headers.get("content-type", "")).lower()
 
+    body_raw = request.get("body")
+    body_text = body_raw.decode("utf-8", errors="ignore") if isinstance(body_raw, bytes) else str(body_raw or "")
+    if body_text.startswith("[conteudo binario omitido:"):
+        body_text = ""
+
     if "application/x-www-form-urlencoded" in content_type:
-        if request.get("body"):
-            body_params = parse_qs(request["body"], keep_blank_values=True)
+        if body_text:
+            body_params = parse_qs(body_text, keep_blank_values=True)
             for name, values in body_params.items():
                 for value in values:
                     if not should_skip_param(name, control_names):
@@ -160,9 +165,9 @@ def get_insertion_points(
 
     elif "multipart/form-data" in content_type:
         boundary_match = re.search(r"boundary=([^;\s]+)", content_type, re.IGNORECASE)
-        if boundary_match and request.get("body"):
+        if boundary_match and body_text:
             boundary = boundary_match.group(1).strip('"')
-            fields = parse_multipart_body(request["body"], boundary)
+            fields = parse_multipart_body(body_text, boundary)
             for name, value in fields.items():
                 if not should_skip_param(name, control_names):
                     points.append({"type": "body", "name": name, "value": value})
@@ -293,6 +298,8 @@ def derive_injection_points_for_modules(
             break
 
     body_text = body.decode("utf-8", errors="ignore") if isinstance(body, bytes) else body
+    if isinstance(body_text, str) and body_text.startswith("[conteudo binario omitido:"):
+        body_text = ""
 
     if "application/x-www-form-urlencoded" in (content_type or "") and body_text and location_allowed("BODY_FORM", allowed):
         form_params = parse_qs(body_text, keep_blank_values=True)

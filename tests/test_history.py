@@ -64,6 +64,25 @@ class RequestHistoryTest(unittest.TestCase):
         self.assertIsNone(history.get_latest_entry())
         self.assertEqual(history.current_id, 0)
 
+    def test_form_urlencoded_is_not_treated_as_binary(self):
+        from src.core.history import _decode_body_for_history
+
+        text, meta = _decode_body_for_history(
+            b"username=admin&password=123",
+            {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
+            max_bytes=4096,
+        )
+        self.assertFalse(meta["binary_omitted"])
+        self.assertEqual(text, "username=admin&password=123")
+
+        bin_text, bin_meta = _decode_body_for_history(
+            b"\x1f\x8b\x08",
+            {"Content-Type": "application/x-gzip"},
+            max_bytes=4096,
+        )
+        self.assertTrue(bin_meta["binary_omitted"])
+        self.assertIn("[conteudo binario omitido:", bin_text)
+
 
 if __name__ == "__main__":
     unittest.main()

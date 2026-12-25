@@ -315,7 +315,7 @@ class ProxyGUI(QMainWindow):
         add_tab(self.session_tab, "Sessão && Rate-Limit")
         
         # Cria e adiciona a aba do Scanner
-        self.scanner_tab = ScannerTab(self.history, self.active_scanner)
+        self.scanner_tab = ScannerTab(self.history, self.active_scanner, self.config)
         add_tab(self.scanner_tab, "Scanner")
 
         # Cria e adiciona a aba rápida de DAST

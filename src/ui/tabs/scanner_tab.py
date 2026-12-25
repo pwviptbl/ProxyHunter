@@ -1,7 +1,9 @@
 from PySide6.QtCore import Qt, Signal, QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QThread, QTimer
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLabel, QComboBox,
                                QGroupBox, QHBoxLayout, QTableView, QAbstractItemView,
-                               QTextEdit, QTabWidget, QSplitter, QHeaderView, QMessageBox, QLineEdit)
+                               QTextEdit, QTabWidget, QSplitter, QHeaderView, QMessageBox,
+                               QLineEdit, QInputDialog)
+from urllib.parse import urlparse
 from PySide6.QtGui import QBrush, QColor
 
 from src.core.history import RequestHistory
@@ -46,10 +48,11 @@ class ScanWorker(QThread):
 class ScannerTab(QWidget):
     """Aba de UI para o Scanner de Vulnerabilidades."""
 
-    def __init__(self, history: RequestHistory, active_scanner: ActiveScanner):
+    def __init__(self, history: RequestHistory, active_scanner: ActiveScanner, config=None):
         super().__init__()
         self.history_manager = history
         self.active_scanner = active_scanner
+        self.config = config
         self.scan_worker = None
         self.scan_queue = []
         
@@ -231,12 +234,54 @@ class ScannerTab(QWidget):
         )
         return len(routes)
 
+    @staticmethod
+    def _extract_hosts_from_entries(entries: list) -> list:
+        hosts = []
+        seen = set()
+        for entry in entries or []:
+            url = str(entry.get("url") or "")
+            parsed = urlparse(url) if url else None
+            host = (parsed.netloc if parsed and parsed.netloc else str(entry.get("host") or "")).strip().lower()
+            if host and host not in seen:
+                seen.add(host)
+                hosts.append(host)
+        # Prioriza alvos locais (127.0.0.1 / localhost) no topo da lista
+        hosts.sort(key=lambda h: (0 if h.startswith(("127.0.0.1", "localhost")) else 1, h))
+        return hosts
+
     def scan_captured_history(self) -> int:
-        """Escaneia em lote todas as rotas testáveis capturadas no histórico (filtrando por domínio, se preenchido)."""
+        """Escaneia em lote rotas testáveis do histórico exigindo host/escopo explícito (evita tráfego de fundo do browser)."""
         entries = self.history_manager.get_persisted_history()
+        if not entries:
+            QMessageBox.information(self, "Scanner Ativo", "O histórico está vazio.")
+            return 0
+
         raw_domain = self.domain_filter.text().strip() if hasattr(self, "domain_filter") else ""
-        scope = [part.strip() for part in raw_domain.split(",") if part.strip()] if raw_domain else None
-        return self.start_batch_scan(entries, scope=scope, label="Histórico Capturado", interactive=True)
+        scope = [part.strip() for part in raw_domain.split(",") if part.strip()] if raw_domain else []
+        if not scope and self.config is not None:
+            scope = [str(s).strip() for s in (self.config.get_scope() or []) if str(s).strip()]
+
+        if not scope:
+            hosts = self._extract_hosts_from_entries(entries)
+            if not hosts:
+                QMessageBox.information(self, "Scanner Ativo", "Nenhum host encontrado no histórico.")
+                return 0
+            selected_host, ok = QInputDialog.getItem(
+                self,
+                "Selecionar Host Alvo",
+                "Nenhum filtro de Domínio ou Escopo definido.\n"
+                "Escolha o host autorizado que deseja escanear (evita escanear tráfego de fundo do navegador):",
+                hosts,
+                0,
+                False,
+            )
+            if not ok or not selected_host:
+                return 0
+            scope = [selected_host]
+            if hasattr(self, "domain_filter"):
+                self.domain_filter.setText(selected_host)
+
+        return self.start_batch_scan(entries, scope=scope, label=f"Histórico ({', '.join(scope)})", interactive=True)
 
     def start_scan_from_request(self, entry: dict):
         """Slot público para iniciar um scan ativo a partir de um sinal externo."""

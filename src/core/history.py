@@ -14,11 +14,27 @@ BINARY_CONTENT_TYPES = (
     "application/octet-stream",
     "application/pdf",
     "application/zip",
-    "application/x-",
+    "application/gzip",
+    "application/x-gzip",
+    "application/x-tar",
+    "application/x-7z-compressed",
+    "application/x-rar-compressed",
+    "application/x-msdownload",
+    "application/x-executable",
+    "application/x-protobuf",
+    "application/wasm",
     "audio/",
     "font/",
     "image/",
     "video/",
+)
+
+TEXTUAL_CONTENT_TYPES = (
+    "application/x-www-form-urlencoded",
+    "application/x-javascript",
+    "application/json",
+    "application/xml",
+    "application/graphql",
 )
 
 
@@ -50,6 +66,10 @@ def _content_type(headers) -> str:
 
 
 def _is_binary_content_type(content_type: str) -> bool:
+    if not content_type:
+        return False
+    if content_type in TEXTUAL_CONTENT_TYPES or content_type.startswith("text/"):
+        return False
     return any(content_type == item.rstrip("/") or content_type.startswith(item) for item in BINARY_CONTENT_TYPES)
 
 
